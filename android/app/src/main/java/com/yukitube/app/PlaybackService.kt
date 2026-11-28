@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
@@ -34,11 +36,16 @@ import androidx.media.app.NotificationCompat as MediaNotificationCompat
 
 /**
  * Keeps YukiTube playing in the background: the media notification, the
- * lock-screen and headset controls, headphones unplugged = pause.
+ * lock-screen and headset controls, audio focus (another app's sound pauses
+ * YukiTube), headphones unplugged = pause.
  */
 class PlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var session: MediaSessionCompat
+    private lateinit var audio: AudioManager
+    private var focus: AudioFocusRequest? = null
+    private var hasFocus = false
+    private var resumeOnGain = false
     private var art: Bitmap? = null
     private var artId = ""
     private var last = PlayerState()
@@ -55,6 +62,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        audio = getSystemService(AUDIO_SERVICE) as AudioManager
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
@@ -97,6 +105,7 @@ class PlaybackService : Service() {
         scope.cancel()
         try { unregisterReceiver(noisy) } catch (e: Exception) {}
         wake?.let { if (it.isHeld) it.release() }
+        focus?.let { audio.abandonAudioFocusRequest(it) }
         session.isActive = false
         session.release()
         engine.serviceStopped()
@@ -112,9 +121,11 @@ class PlaybackService : Service() {
     private fun update(s: PlayerState) {
         val changed = s.id != last.id || s.title != last.title || s.paused != last.paused || s.channel != last.channel
         val seeked = kotlin.math.abs(s.time - last.timeNow()) > 2
+        val metaChanged = changed || s.duration != last.duration
         last = s
+        if (!s.paused) requestFocus()
         holdWake(!s.paused)
-        session.setMetadata(
+        if (metaChanged) session.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, s.title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, s.channel)
@@ -200,8 +211,37 @@ class PlaybackService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    // Audio focus: the page's own media session (Chromium) takes and gives it
-    // back; a second request here would pause it.
+    // --------------------------------------------------------- audio focus
+    // Another app's sound pauses YukiTube (Firefox's engine leaves this to
+    // the app); a call or a short sound pauses it until it is over.
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> { hasFocus = false; resumeOnGain = false; engine.cmd("pause") }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                resumeOnGain = !last.paused
+                engine.cmd("pause")
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasFocus = true
+                if (resumeOnGain) engine.cmd("play")
+                resumeOnGain = false
+            }
+        }
+    }
+
+    private fun requestFocus() {
+        if (hasFocus) return
+        val req = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+            )
+            .setOnAudioFocusChangeListener(focusListener)
+            .setWillPauseWhenDucked(true)
+            .build().also { focus = it }
+        hasFocus = audio.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
 
     /** The CPU stays awake while something plays (the page decodes it). */
     private fun holdWake(on: Boolean) {

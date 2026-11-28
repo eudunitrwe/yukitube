@@ -56,7 +56,7 @@ If SmartScreen says "Windows protected your PC", click **More info → Run anywa
 
 The first start takes a few seconds longer while YukiTube sets itself up.
 
-### Install on Android (8.0 and newer)
+### Install on Android (8.0 and newer, 64-bit ARM phones)
 
 From the [latest release](https://github.com/eudunitrwe/yukitube/releases/latest), download `yukitube-<version>-android.apk` on your phone and open it. If Android asks, allow your browser to **install unknown apps**, then tap **Install**.
 
@@ -110,7 +110,7 @@ Dacă SmartScreen afișează „Windows protected your PC”, apasă **More info
 
 Prima pornire durează câteva secunde în plus, cât YukiTube se pregătește singur.
 
-### Instalare pe Android (8.0 sau mai nou)
+### Instalare pe Android (8.0 sau mai nou, telefoane ARM pe 64 de biți)
 
 Din [ultima versiune](https://github.com/eudunitrwe/yukitube/releases/latest), descarcă `yukitube-<versiune>-android.apk` pe telefon și deschide-l. Dacă Android cere, permite-i browserului să **instaleze aplicații necunoscute**, apoi apasă **Instalează**.
 

@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "YukiTube for Android",
+  "version": "1.0.0",
+  "description": "Connects the YouTube page to the YukiTube app.",
+  "browser_specific_settings": { "gecko": { "id": "yukitube-android@yukitube.local" } },
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "host_permissions": ["https://www.youtube.com/*", "https://consent.youtube.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["early.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.youtube.com/*", "https://consent.youtube.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["agent-core.js", "agent-main.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
