@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -136,6 +136,8 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
     var hole by remember { mutableStateOf(Rect.Zero) }
     val showHole = ui.videoMode && state.id.isNotEmpty() && !signingIn && !ui.fullScreen
 
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    val keyboard = WindowInsets.isImeVisible
     LaunchedEffect(ready) { if (ready && ui.recs is Load.Idle) ui.loadRecs() }
 
     if (ui.fullScreen && !signingIn) {
@@ -170,14 +172,20 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
                         Column(Modifier.width(half).fillMaxSize().padding(horizontal = 12.dp)) {
                             PlayerCard(ui, engine, state, ready, placeWeb) { hole = it }
                         }
-                        Box(Modifier.weight(1f).fillMaxSize()) { Panel(ui, engine, state) }
+                        Box(Modifier.weight(1f).fillMaxSize()) { Panel(ui, engine, state.id, state.loggedIn) }
                     }
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        Column(Modifier.padding(horizontal = 12.dp)) {
-                            PlayerCard(ui, engine, state, ready, placeWeb) { hole = it }
+                        // With the keyboard up the big player leaves no room for
+                        // the search box: a small one instead.
+                        if (keyboard) {
+                            MiniPlayer(ui, engine, state, placeWeb) { hole = it }
+                        } else {
+                            Column(Modifier.padding(horizontal = 12.dp)) {
+                                PlayerCard(ui, engine, state, ready, placeWeb) { hole = it }
+                            }
                         }
-                        Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { Panel(ui, engine, state) }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { Panel(ui, engine, state.id, state.loggedIn) }
                     }
                 }
             }
@@ -297,10 +305,6 @@ private fun PlayerCard(
     val corner = with(density) { skin.radius.toPx() }
     val shape = RoundedCornerShape(skin.radius)
     val video = ui.videoMode && state.id.isNotEmpty()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.paused, state.id) {
-        while (!state.paused) { delay(500); now = System.currentTimeMillis() }
-    }
 
     Spacer(Modifier.height(10.dp))
     // The cover art; in video mode a hole the page's video shows through.
@@ -311,7 +315,7 @@ private fun PlayerCard(
             .onGloballyPositioned {
                 val r = it.boundsInRoot()
                 onHole(r)
-                placeWeb(r.toPlace(corner, false))
+                placeWeb(if (video) r.toPlace(corner, false) else r.hidden())
             }
             .then(if (video) Modifier else Modifier.shadowGlow(skin, shape).clip(shape).background(skin.card))
             .pointerInput(video) {
@@ -367,7 +371,19 @@ private fun PlayerCard(
         }
     }
 
-    // seek bar
+    SeekBar(engine, state)
+    Controls(engine, state)
+}
+
+/** The position and the seek bar: they move on twice a second while playing,
+ *  so only this part is drawn again. */
+@Composable
+private fun SeekBar(engine: Engine, state: PlayerState) {
+    val skin = LocalSkin.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.paused, state.id) {
+        while (!state.paused) { delay(500); now = System.currentTimeMillis() }
+    }
     var dragging by remember { mutableStateOf(false) }
     var dragVal by remember { mutableFloatStateOf(0f) }
     val dur = state.duration.toFloat().coerceAtLeast(0f)
@@ -391,7 +407,11 @@ private fun PlayerCard(
         Text(if (dur > 0) fmtTime(dur.toDouble()) else "", color = skin.muted, fontSize = 11.sp)
     }
 
-    // controls
+}
+
+@Composable
+private fun Controls(engine: Engine, state: PlayerState) {
+    val skin = LocalSkin.current
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -420,6 +440,47 @@ private fun PlayerCard(
         } else {
             SpeedChip(state) { engine.cmd("rate", it) }
         }
+    }
+}
+
+/** The page out of sight, behind the cover art: so small that YouTube picks
+ *  its lightest stream, which the phone decodes with much less work. */
+private fun Rect.hidden() = WebPlace(left.toInt(), top.toInt(), left.toInt() + 16, top.toInt() + 9, 0f, false)
+
+/** The player while the keyboard is up: a thumbnail (the video, in video
+ *  mode), the title and play/pause. */
+@Composable
+private fun MiniPlayer(ui: UiModel, engine: Engine, state: PlayerState, placeWeb: (WebPlace) -> Unit, onHole: (Rect) -> Unit) {
+    val skin = LocalSkin.current
+    val density = LocalDensity.current
+    val corner = with(density) { (skin.radius / 2).toPx() }
+    val video = ui.videoMode && state.id.isNotEmpty()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(80.dp).aspectRatio(16f / 9f)
+                .onGloballyPositioned {
+                    val r = it.boundsInRoot()
+                    onHole(r)
+                    placeWeb(if (video) r.toPlace(corner, false) else r.hidden())
+                }
+                .then(if (video) Modifier else Modifier.clip(RoundedCornerShape(skin.radius / 2)).background(skin.card)),
+        ) {
+            if (!video && state.id.isNotEmpty()) {
+                AsyncImage(state.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            state.title, color = skin.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        CtrlIcon(
+            if (state.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+            stringResource(if (state.paused) R.string.play else R.string.pause), false,
+        ) { engine.toggle() }
     }
 }
 
@@ -497,15 +558,17 @@ private fun FsIcon(icon: ImageVector, size: Int, onClick: () -> Unit) {
 // ------------------------------------------------------------------ panels
 
 @Composable
-private fun Panel(ui: UiModel, engine: Engine, state: PlayerState) {
+private fun Panel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolean?) {
+    // Only the song playing and the account: the player's state changes every
+    // second and the lists need not be drawn again for it.
     when (ui.tab) {
         Tab.HOME -> ItemList(
             header = { SectionHeader(stringResource(R.string.music_for_you)) { ui.recs = Load.Idle; ui.loadRecs() } },
-            load = ui.recs, onRetry = { ui.loadRecs() }, current = state.id,
+            load = ui.recs, onRetry = { ui.loadRecs() }, current = current,
         ) { _, it -> engine.play(it) }
-        Tab.SEARCH -> SearchPanel(ui, engine, state)
-        Tab.LISTS -> ListsPanel(ui, engine, state)
-        Tab.QUEUE -> QueuePanel(ui, engine, state)
+        Tab.SEARCH -> SearchPanel(ui, engine, current)
+        Tab.LISTS -> ListsPanel(ui, engine, current, loggedIn)
+        Tab.QUEUE -> QueuePanel(ui, engine, current)
         Tab.SETTINGS -> SettingsPanel(ui)
     }
 }
@@ -599,7 +662,7 @@ private fun ItemRow(it: Item, playing: Boolean, label: String = "", trailing: (@
 }
 
 @Composable
-private fun SearchPanel(ui: UiModel, engine: Engine, state: PlayerState) {
+private fun SearchPanel(ui: UiModel, engine: Engine, current: String) {
     val skin = LocalSkin.current
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
@@ -628,7 +691,7 @@ private fun SearchPanel(ui: UiModel, engine: Engine, state: PlayerState) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).focusRequester(focus),
         )
         if (ui.results !is Load.Idle) {
-            ItemList({ SectionHeader(stringResource(R.string.results)) }, ui.results, { ui.search(ui.query) }, state.id) { _, it ->
+            ItemList({ SectionHeader(stringResource(R.string.results)) }, ui.results, { ui.search(ui.query) }, current) { _, it ->
                 kb?.hide()
                 engine.play(it)
             }
@@ -637,7 +700,7 @@ private fun SearchPanel(ui: UiModel, engine: Engine, state: PlayerState) {
 }
 
 @Composable
-private fun ListsPanel(ui: UiModel, engine: Engine, state: PlayerState) {
+private fun ListsPanel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolean?) {
     val skin = LocalSkin.current
     val opened = ui.openedList
     if (opened != null) {
@@ -658,7 +721,7 @@ private fun ListsPanel(ui: UiModel, engine: Engine, state: PlayerState) {
                 Text(opened.title, color = skin.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 16.dp))
             },
-            load = ui.listItems, onRetry = { ui.openList(opened) }, current = state.id,
+            load = ui.listItems, onRetry = { ui.openList(opened) }, current = current,
         ) { i, it -> engine.playInList(opened.list, it, i) }
         return
     }
@@ -671,7 +734,7 @@ private fun ListsPanel(ui: UiModel, engine: Engine, state: PlayerState) {
                 Icon(Icons.Rounded.Refresh, stringResource(R.string.reload), tint = skin.muted, modifier = Modifier.size(20.dp))
             }
         }
-        if (ui.listsMine && state.loggedIn != true) {
+        if (ui.listsMine && loggedIn != true) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.lists_signin), color = skin.muted)
                 TextButton(onClick = { engine.signIn() }) { Text(stringResource(R.string.account_signin), color = skin.accent) }
@@ -702,10 +765,10 @@ private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun QueuePanel(ui: UiModel, engine: Engine, state: PlayerState) {
+private fun QueuePanel(ui: UiModel, engine: Engine, current: String) {
     val skin = LocalSkin.current
     // The queue follows the song playing.
-    LaunchedEffect(state.id) { if (state.id.isNotEmpty() && ui.queue !is Load.Loading) ui.loadQueue() }
+    LaunchedEffect(current) { if (current.isNotEmpty() && ui.queue !is Load.Loading) ui.loadQueue() }
     val q = ui.queue
     val listState = rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
@@ -713,7 +776,7 @@ private fun QueuePanel(ui: UiModel, engine: Engine, state: PlayerState) {
         when (q) {
             is Load.Idle, is Load.Loading -> Centered { CircularProgressIndicator(color = skin.accent) }
             is Load.Failed -> Centered {
-                if (state.id.isEmpty()) Text(stringResource(R.string.queue_empty), color = skin.muted)
+                if (current.isEmpty()) Text(stringResource(R.string.queue_empty), color = skin.muted)
                 else ErrorText(q.msg) { ui.loadQueue() }
             }
             is Load.Done -> {
