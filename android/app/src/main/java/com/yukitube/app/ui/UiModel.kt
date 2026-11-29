@@ -57,6 +57,20 @@ class UiModel(private val engine: Engine) {
 
     private var searchJob: Job? = null
     private var recsGen = 0
+    /** The last video seen playing: a new one in the feed mode is watched. */
+    private var seenId = ""
+
+    init {
+        // However it was opened (a playlist, the queue, up next, a link).
+        scope.launch {
+            engine.state.collect { s ->
+                if (s.id.isNotEmpty() && !s.paused && s.id != seenId) {
+                    seenId = s.id
+                    feedVideo()
+                }
+            }
+        }
+    }
 
     fun chooseSkin(s: Skin) {
         skin = s
@@ -66,8 +80,17 @@ class UiModel(private val engine: Engine) {
     fun toggleFeed() {
         feedMode = !feedMode
         Prefs.feedMode = feedMode
-        // what plays on keeps its player; otherwise it comes with a video
-        feedCtl = !engine.state.value.paused
+        val st = engine.state.value
+        seenId = st.id
+        if (feedMode) {
+            // The video loaded is watched now: video mode and its player.
+            // Without one, the player comes with the first video opened.
+            feedCtl = false
+            if (st.id.isNotEmpty()) feedVideo()
+        } else {
+            // Music: only the sound.
+            videoMode = false
+        }
         tab = Tab.HOME
         recs = Load.Idle
         loadRecs()

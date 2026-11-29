@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.5"
+VERSION = "0.6.6"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -1895,6 +1895,8 @@ class Player(QWidget):
         # In the feed mode the player's controls take no room until a video
         # is opened.
         self.feed_ctl = False
+        # the last video seen playing: a new one in the feed mode is watched
+        self._seen_vid = None
         self.recs_req = 0
         self.recs_key = None       # "google" or "local": where the shown ones came from
         self.recs_loaded_at = 0.0
@@ -3707,8 +3709,16 @@ class Player(QWidget):
         self.recs.items = []
         self.recs.source.setText("")
         self.recs_key = None  # loaded below, not twice
-        # what plays on keeps its controls; otherwise they come with a video
-        self.feed_ctl = bool(self.cur_state) and not self.cur_state.get("paused", True)
+        self._seen_vid = self.cur_state.get("id")
+        if self.feed_mode:
+            # The video loaded is watched now: video mode and its controls.
+            # Without one, the controls come with the first video opened.
+            self.feed_ctl = False
+            if self.cur_state.get("hasVideo"):
+                self._feed_video()
+        elif self.tv_on:
+            # Music: only the sound.
+            self.btn_tv.setChecked(False)  # -> toggle_tv
         if not self.recs_on:
             self.recs_on = True
             self.settings.setValue("recs", True)
@@ -4272,6 +4282,10 @@ class Player(QWidget):
             self.channel.setText(T("install_bridge_hint") if not self.bridges else T("open_in_browser"))
 
         vid = st.get("id")
+        if has_video and vid and not st.get("paused", True) and vid != self._seen_vid:
+            # However it was opened (a playlist, the queue, up next, a link).
+            self._seen_vid = vid
+            self._feed_video()
         if has_video and vid:
             if vid in self.thumbs:
                 self.thumb.set_pixmap(self.thumbs[vid])
