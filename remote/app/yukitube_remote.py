@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import (QBuffer, QByteArray, QEasingCurve, QIODevice, QObject, QPoint, QPointF, QProcess,
+from PySide6.QtCore import (QBuffer, QByteArray, QCoreApplication, QEasingCurve, QIODevice, QObject, QPoint, QPointF, QProcess,
                             QRectF, QSettings, QSize, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QFontDatabase,
                            QCursor, QFontMetrics, QGuiApplication, QImageReader, QKeySequence, QLinearGradient, QPainter,
@@ -40,7 +40,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.11"
+VERSION = "0.6.12"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -1606,7 +1606,13 @@ class FrameDecoder(QObject):
         self._cv = threading.Condition()
         self._next = None
         self._stop = False
-        threading.Thread(target=self._run, name="yukitube-frames", daemon=True).start()
+        self._thread = threading.Thread(target=self._run, name="yukitube-frames", daemon=True)
+        self._thread.start()
+        # The thread decodes with Qt; it must be done before QApplication is
+        # torn down at exit, or a decode in flight runs into freed Qt state.
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.stop)
 
     def push(self, tab, data):
         with self._cv:
@@ -1616,7 +1622,10 @@ class FrameDecoder(QObject):
     def stop(self):
         with self._cv:
             self._stop = True
+            self._next = None
             self._cv.notify()
+        if self._thread is not threading.current_thread():
+            self._thread.join(2)  # at most the one decode in flight
 
     def _run(self):
         while True:
@@ -2272,7 +2281,7 @@ class Player(QWidget):
         self.opacity = float(self.settings.value("opacity", 0.55))
         self.anim_on = self.settings.value("anim", "true") in (True, "true")
         self.mini = self.settings.value("mini", "false") in (True, "true")
-        self.on_top = self.settings.value("ontop", "true") in (True, "true")
+        self.on_top = self.settings.value("ontop", "false") in (True, "true")
 
         # state
         self.tabs = {}         # key -> {conn, state, seen, recv, agent}
@@ -4441,8 +4450,10 @@ class Player(QWidget):
             self.tv_timer.start(2500)
         else:
             self.tv_timer.stop()
-            # Only the sound is heard now: the lightest picture is enough.
-            self.cmd("video", {"on": False, "q": "tiny"})
+            # Only the sound is heard now: the lightest picture is enough —
+            # from the next video on. Changing it now makes YouTube load the
+            # stream again, a second of silence.
+            self.cmd("video", {"on": False, "q": "tiny", "later": True})
             if self.video_full:
                 self.video_full.close()
 
@@ -5121,6 +5132,7 @@ def main():
         scr = QGuiApplication.screenAt(pos)
         if scr is not None:
             w.move(pos)
+    hyprland.no_anim(app.desktopFileName())
     w.show()
     if opts["firefox"] and opts["profile"]:
         w.host_firefox(opts["firefox"], opts["profile"], opts["arg"])

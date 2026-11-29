@@ -173,6 +173,8 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
         LocalConfiguration.current.run { maxOf(screenWidthDp, screenHeightDp) }.dp.roundToPx()
     }
     val holeW = hole.width.toInt()
+    // The video mode seen at the last quality sent: its switch off is told apart.
+    val lastVideo = remember { booleanArrayOf(ui.videoMode) }
     LaunchedEffect(ready, ui.videoMode, ui.fullScreen, ui.quality, holeW, screenW, state.id) {
         if (!ready) return@LaunchedEffect
         val q = when {
@@ -180,7 +182,11 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
             ui.quality != "auto" -> ui.quality
             else -> qualityFor(if (ui.fullScreen || holeW <= 0) screenW else holeW)
         }
-        engine.cmd("quality", q)
+        // Video mode just switched off: the lightest stream from the next
+        // video on; switching the one playing now reloads it, a gap in the sound.
+        val later = !ui.videoMode && lastVideo[0]
+        lastVideo[0] = ui.videoMode
+        engine.cmd("quality", if (later) org.json.JSONObject().put("q", q).put("later", true) else q)
     }
 
     SaveDialog(ui)

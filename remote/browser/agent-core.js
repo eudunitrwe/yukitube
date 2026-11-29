@@ -1007,14 +1007,19 @@ function createYukiAgent(send, sendFrame) {
     const r = call("getPlaybackQuality");
     return r.ok && typeof r.v === "string" ? r.v : "";
   }
-  function setQuality(q) {
+  // later: from the next video on (the one playing keeps its stream: a
+  // change now reloads it, a gap in the sound).
+  let qHold = "";
+  function setQuality(q, later) {
     q = String(q || "");
     if (q !== "auto" && !QORDER.includes(q)) return;
     if (q !== wantQ) { wantQ = q; qKey = ""; qAt = 0; }
+    qHold = later ? videoId() : "";
     applyQuality();
   }
   function applyQuality() {
     if (!wantQ || isMusic || $("#movie_player.ad-showing")) return;
+    if (qHold && qHold === videoId()) return;
     const levels = qualities();
     if (!levels.length) return;
     let target = wantQ;
@@ -1100,7 +1105,7 @@ function createYukiAgent(send, sendFrame) {
   }
 
   function videoMode(val) {
-    if (val && val.q) setQuality(val.q);
+    if (val && val.q) setQuality(val.q, !!val.later);
     if (!sendFrame) return;
     if (!val || !val.on) { videoUntil = 0; return; }
     videoW = Math.max(160, Math.min(1920, Number(val.w) || 854));
@@ -1162,7 +1167,7 @@ function createYukiAgent(send, sendFrame) {
       case "saveLists": saveLists(msg.reqId, val); return;
       case "saveTo": saveTo(msg.reqId, val); return;
       case "video": videoMode(val); return;
-      case "quality": setQuality(val && typeof val === "object" ? val.q : val); return;
+      case "quality": setQuality(val && typeof val === "object" ? val.q : val, !!(val && val.later)); return;
       case "queue": queue(msg.reqId); return;
       case "focus": window.focus(); break;
     }

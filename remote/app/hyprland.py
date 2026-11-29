@@ -1,4 +1,5 @@
-"""Hyprland: the remote floats instead of being tiled like other windows.
+"""Hyprland: the remote floats instead of being tiled like other windows,
+and resizes at once (no animation).
 
 Asked over Hyprland's IPC socket ($XDG_RUNTIME_DIR/hypr/<signature>/
 .socket.sock): j/clients finds the remote's own window, and a dispatch
@@ -35,6 +36,26 @@ def _ask(path, cmd):
                 break
             out += chunk
     return out.decode("utf-8", "replace")
+
+
+def no_anim(app_id):
+    """No animation for the remote's windows: switching music <-> feed
+    resizes the window, and Hyprland would slide it to the new size instead
+    of at once. A window rule, set before the window opens (Lua on Hyprland
+    0.56+, the classic rule before)."""
+    path = _socket_path()
+    if not path:
+        return
+    cls = "^" + app_id.replace(".", "\\.") + "$"
+    try:
+        r = _ask(path, f'eval hl.window_rule({{ name = "yukitube-no-anim", match = {{ class = "{cls}" }}, '
+                       f'no_anim = true }})')
+        if r.strip() != "ok":
+            r = _ask(path, f"keyword windowrule noanim, class:{cls}")
+            if r.strip() != "ok":
+                _ask(path, f"keyword windowrulev2 noanim, class:{cls}")
+    except Exception as e:  # noqa: BLE001 - a window manager hiccup must not stop the remote
+        print("hyprland:", e, file=sys.stderr)
 
 
 def float_window(pid=None):
