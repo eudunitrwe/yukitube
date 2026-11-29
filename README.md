@@ -62,6 +62,17 @@ From the [latest release](https://github.com/eudunitrwe/yukitube/releases/latest
 
 YukiTube keeps playing with the screen off or in another app (controls in the notification and on the lock screen). Back or Home leaves it playing; to quit, use ⚙ Settings → Quit YukiTube, the ✕ in the notification, or swipe it away from the recent apps. Share a YouTube link to YukiTube to play it. Updates install from ⚙ Settings → Update now.
 
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+The Windows files (`YukiTube.exe`, the installer and its uninstaller) are built from this repository by [GitHub Actions](.github/workflows/windows.yml) and signed only after a maintainer approves each release.
+
+- Committers and reviewers: [eudunitrwe](https://github.com/eudunitrwe)
+- Approvers: [eudunitrwe](https://github.com/eudunitrwe)
+
+**Privacy:** YukiTube talks only to YouTube and Google (what you play, search and sign in to) and to GitHub, to check for updates (turn it off in ⚙ Settings). It sends no data anywhere else and has no telemetry; the Firefox it runs has Mozilla's telemetry turned off.
+
 ---
 
 ## 🇷🇴 Română
@@ -115,3 +126,14 @@ Prima pornire durează câteva secunde în plus, cât YukiTube se pregătește s
 Din [ultima versiune](https://github.com/eudunitrwe/yukitube/releases/latest), descarcă `yukitube-<versiune>-android.apk` pe telefon și deschide-l. Dacă Android cere, permite-i browserului să **instaleze aplicații necunoscute**, apoi apasă **Instalează**.
 
 YukiTube cântă și cu ecranul stins sau din altă aplicație (butoane în notificare și pe ecranul de blocare). Înapoi sau Acasă îl lasă să cânte; ca să-l închizi: ⚙ Setări → Închide YukiTube, ✕ din notificare, sau glisează-l din aplicațiile recente. Partajează un link YouTube către YukiTube ca să-l redai. Actualizările se instalează din ⚙ Setări → Actualizează acum.
+
+### Politica de semnare a codului
+
+Semnare de cod gratuită oferită de [SignPath.io](https://about.signpath.io), certificat de la [SignPath Foundation](https://signpath.org).
+
+Fișierele pentru Windows (`YukiTube.exe`, installerul și dezinstalatorul lui) sunt construite din acest repository de [GitHub Actions](.github/workflows/windows.yml) și semnate doar după ce un maintainer aprobă fiecare versiune.
+
+- Commiteri și revieweri: [eudunitrwe](https://github.com/eudunitrwe)
+- Aprobatori: [eudunitrwe](https://github.com/eudunitrwe)
+
+**Confidențialitate:** YukiTube comunică doar cu YouTube și Google (ce redai, cauți și unde te conectezi) și cu GitHub, ca să verifice actualizările (se poate opri din ⚙ Setări). Nu trimite date nicăieri altundeva și nu are telemetrie; Firefox-ul pe care îl folosește are telemetria Mozilla oprită.

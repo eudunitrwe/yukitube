@@ -1,0 +1,157 @@
+# Builds the Windows release files and signs them through SignPath
+# (free code signing for open source, certificate by SignPath Foundation).
+#
+# A release:
+#   1. bin/dist --no-windows, at home: the Linux and Android files.
+#   2. On GitHub, a new release vX.Y.Z with those files, saved as a DRAFT.
+#   3. Actions → "Windows (signed)" → Run workflow, with tag vX.Y.Z.
+#      Approve the two signing requests on app.signpath.io when asked
+#      (YukiTube.exe + Uninstall.exe first, then the setup .exe).
+#   4. The workflow adds the signed .zip and setup .exe to the release and
+#      rewrites its SHA256SUMS. Then publish the release.
+#
+# Settings → Secrets and variables → Actions:
+#   secret   SIGNPATH_API_TOKEN
+#   variable SIGNPATH_ORGANIZATION_ID
+#   variable SIGNPATH_PROJECT_SLUG          (default: yukitube)
+#   variable SIGNPATH_SIGNING_POLICY_SLUG   (default: release-signing)
+# Without SIGNPATH_ORGANIZATION_ID nothing is signed: the unsigned files are
+# kept as the run's artifact only, and no release is touched.
+name: Windows (signed)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to add the files to (e.g. v0.6.6); empty: build only"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ inputs.tag || github.ref }}
+
+env:
+  SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: portable/launcher/go.mod
+          cache: false
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nsis libarchive-tools zip
+          makensis -VERSION
+
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(bin/dist-windows version)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [[ -n $TAG && $TAG != "v$version" ]]; then
+            echo "::error::The tag $TAG is not this commit's version (v$version, pkgbuild/PKGBUILD)"
+            exit 1
+          fi
+
+      - name: Build the folder and the uninstaller
+        run: |
+          bin/dist-windows folder build
+          bin/dist-windows uninstaller build/YukiTube to-sign/Uninstall.exe
+          cp build/YukiTube/YukiTube.exe to-sign/
+
+      - name: Upload YukiTube.exe and Uninstall.exe for signing
+        id: upload-binaries
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-binaries
+          path: to-sign/
+          if-no-files-found: error
+
+      - name: Sign YukiTube.exe and Uninstall.exe
+        if: env.SIGN == 'true'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'yukitube' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-binaries.outputs.artifact-id }}
+          wait-for-completion: true
+          # Release signing waits for a person to approve it.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-binaries
+
+      - name: Package
+        run: |
+          if [[ $SIGN == true ]]; then
+            cp signed-binaries/YukiTube.exe build/YukiTube/YukiTube.exe
+            bin/dist-windows package build/YukiTube out signed-binaries/Uninstall.exe
+          else
+            bin/dist-windows package build/YukiTube out
+          fi
+
+      - name: Upload the setup for signing
+        id: upload-setup
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-setup
+          path: out/*-setup.exe
+          if-no-files-found: error
+          # Already LZMA-compressed.
+          compression-level: 0
+
+      - name: Sign the setup
+        if: env.SIGN == 'true'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'yukitube' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed-setup
+
+      - name: Take the signed setup
+        if: env.SIGN == 'true'
+        run: cp signed-setup/*-setup.exe out/
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: yukitube-${{ steps.version.outputs.version }}-windows${{ env.SIGN != 'true' && '-unsigned' || '' }}
+          path: out/
+          compression-level: 0
+
+      - name: Add to the release, rewrite SHA256SUMS
+        if: env.SIGN == 'true' && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release upload "$TAG" out/*.zip out/*-setup.exe --clobber
+          sums=yukitube-$VERSION-SHA256SUMS
+          mkdir release
+          gh release download "$TAG" --dir release --skip-existing
+          rm -f "release/$sums"
+          (cd release && sha256sum yukitube-"$VERSION"-* >"../$sums")
+          cat "$sums"
+          gh release upload "$TAG" "$sums" --clobber

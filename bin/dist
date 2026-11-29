@@ -12,67 +12,29 @@
 #                                            C:\Program Files (x86)\YukiTube
 #   yukitube-<version>-android.apk           the Android app (android/make-apk)
 #
+# bin/dist --no-windows leaves out the two Windows files: the released ones
+# are built and signed by GitHub Actions (.github/workflows/windows.yml),
+# which also rewrites the release's SHA256SUMS.
+#
 # Each carries the verified add-ons, so installing needs no download. Only
 # what YukiTube uses is kept, to keep the downloads small.
 # Needs: uv, mise (for Go), bwrap, git, zip, bsdtar, curl, binutils, makensis
 # (NSIS 3; MAKENSIS can point to it).
 set -euo pipefail
 
-# Firefox for Windows, 64-bit, Romanian. To update, take the line for
-# win64/ro/ from https://ftp.mozilla.org/pub/firefox/releases/<version>/SHA256SUMS
-FIREFOX_VERSION=160.0.1
-FIREFOX_LOCALE=ro
-FIREFOX_SHA256=f8eb37e54039c51753fd83864e3e09634450eeee59303b0aa54419a638078a0e
-# Python for the remote on Windows (the "embeddable package" from python.org).
-PYTHON_WIN=3.12.10
-PYTHON_WIN_SHA256=4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3
-PYSIDE=6.12.0
-GO=go@1.27.4
+no_windows=false
+[[ ${1:-} == --no-windows ]] && no_windows=true
 
-root=$(cd "$(dirname "$0")/.." && pwd)
-version=$(sed -n 's/^pkgver=//p' "$root/pkgbuild/PKGBUILD")
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/yukitube
+work=
+# shellcheck source=bin/dist-common
+. "$(dirname "$0")/dist-common"
 dist=$root/dist
-mkdir -p "$cache"
-# On disk, not in /tmp (often RAM): the Windows staging alone is ~400 MB, and
-# makensis writes its own temporary files beside it.
+# On disk, not in /tmp (often RAM): the Windows staging alone is ~400 MB.
 work=$(mktemp -d -p "$cache" build.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$cache" "$dist"
+mkdir -p "$dist"
 
-fetch() { # url sha256 file
-  if [[ ! -f $3 ]] || ! echo "$2  $3" | sha256sum --quiet -c - 2>/dev/null; then
-    curl -fsSL --max-time 600 -o "$3.part" "$1"
-    echo "$2  $3.part" | sha256sum --quiet -c -
-    mv "$3.part" "$3"
-  fi
-}
-
-# Text files for Windows get CRLF and a BOM so Notepad shows them right.
-crlf() { { printf '\xef\xbb\xbf'; sed 's/$/\r/' "$1"; } >"$2"; }
-
-echo "==> add-ons"
-mkdir -p "$work/addons"
-while IFS=$'\t' read -r name guid url sha256; do
-  [[ -z $name || $name == \#* ]] && continue
-  fetch "$url" "$sha256" "$cache/$guid.xpi"
-  cp "$cache/$guid.xpi" "$work/addons/"
-done <"$root/share/addons.tsv"
-
-stage_share() {
-  mkdir -p "$1"
-  cp "$root/share/addons.tsv" "$root/share/user.js" "$root/share/userChrome.css" "$root/share/userContent.css" "$1/"
-  cp -r "$work/addons" "$1/addons"
-}
-
-# The remote's Python files and assets, with the bridge userscript built in.
-stage_remote_app() {
-  mkdir -p "$1"
-  cp "$root"/remote/app/*.py "$1/"
-  cp -r "$root/remote/app/assets" "$1/assets"
-  cat "$root/remote/browser/userscript-header.js" "$root/remote/browser/agent-core.js" \
-    "$root/remote/browser/userscript-glue.js" >"$1/assets/yukitube.user.js"
-}
+stage_addons
 
 # ------------------------------------------------------------------ Linux
 echo "==> linux: remote (PyInstaller)"
@@ -121,82 +83,7 @@ cp "$root/dist-docs/linux/README.md" "$root/dist-docs/linux/INSTALARE.md" "$linu
 chmod +x "$linux/install.sh" "$linux/bin/yukitube"
 
 # ---------------------------------------------------------------- Windows
-echo "==> windows: Firefox"
-win=$work/YukiTube
-mkdir -p "$win/App"
-setup=$cache/firefox-setup-$FIREFOX_VERSION-win64-$FIREFOX_LOCALE.exe
-fetch "https://ftp.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION/win64/$FIREFOX_LOCALE/Firefox%20Setup%20$FIREFOX_VERSION.exe" "$FIREFOX_SHA256" "$setup"
-# The official installer is a 7-Zip archive; its core/ folder is the program.
-mkdir -p "$work/setup"
-bsdtar -xf "$setup" -C "$work/setup"
-[[ -f $work/setup/core/firefox.exe ]] || { echo "No firefox.exe in the installer" >&2; exit 1; }
-mv "$work/setup/core" "$win/App/Firefox"
-# Not needed by a portable YukiTube, and loaded only on demand: the updater
-# and uninstaller (updates are off), the crash reporter, the default-browser
-# and notification helpers, local AI (onnxruntime, mozinference), WebGPU's
-# shader compiler, and the ClearKey test DRM. user.js keeps those features off.
-(cd "$win/App/Firefox" && rm -rf uninstall gmp-clearkey \
-  updater.exe updater.ini update-settings.ini maintenanceservice.exe maintenanceservice_installer.exe \
-  crashreporter.exe default-browser-agent.exe pingsender.exe private_browsing.exe \
-  private_browsing.VisualElementsManifest.xml nmhproxy.exe notification-helper.exe \
-  onnxruntime.dll mozinference.dll dxcompiler.dll wmfclearkey.dll precomplete removed-files)
-install -Dm644 "$root/portable/policies.json" "$win/App/Firefox/distribution/policies.json"
-stage_share "$win/App/share"
-
-echo "==> windows: remote (embedded Python + PySide6)"
-rt=$win/App/Remote/runtime
-mkdir -p "$rt"
-embed=$cache/python-$PYTHON_WIN-embed-amd64.zip
-fetch "https://www.python.org/ftp/python/$PYTHON_WIN/python-$PYTHON_WIN-embed-amd64.zip" "$PYTHON_WIN_SHA256" "$embed"
-bsdtar -xf "$embed" -C "$rt"
-# The remote needs no SSL in Python (Qt does HTTPS), no sqlite, XML, or
-# compression modules, and hashlib falls back to its built-in SHA-1.
-(cd "$rt" && rm -f _ssl.pyd libssl-3.dll libcrypto-3.dll _hashlib.pyd _sqlite3.pyd sqlite3.dll \
-  _decimal.pyd _lzma.pyd _bz2.pyd _elementtree.pyd pyexpat.pyd _msi.pyd _wmi.pyd \
-  _multiprocessing.pyd _overlapped.pyd _asyncio.pyd _zoneinfo.pyd python.cat)
-pth=$(ls "$rt"/python3*._pth)
-printf '%s\r\n' "$(basename "$(ls "$rt"/python3*.zip)")" "." 'Lib\site-packages' '..\app' "import site" >"$pth"
-sp=$cache/win-site-packages
-if [[ ! -f $sp/pyside6_essentials-$PYSIDE.dist-info/METADATA ]]; then
-  rm -rf "$sp"
-  uv pip install -q --target "$sp" --python-platform x86_64-pc-windows-msvc --python-version 3.12 "PySide6-Essentials==$PYSIDE"
-fi
-lib=$rt/Lib/site-packages
-mkdir -p "$lib/PySide6/plugins" "$lib/shiboken6"
-# Only what the remote uses: QtCore, QtGui, QtWidgets, QtNetwork, QtSvg.
-(cd "$sp/shiboken6" && cp __init__.py _config.py _git_shiboken_module_version.py Shiboken.pyd shiboken6.abi3.dll \
-  msvcp140*.dll vcruntime140*.dll concrt140.dll "$lib/shiboken6/")
-(cd "$sp/PySide6" && cp __init__.py _config.py _git_pyside_version.py pyside6.abi3.dll \
-  QtCore.pyd QtGui.pyd QtWidgets.pyd QtNetwork.pyd QtSvg.pyd \
-  Qt6Core.dll Qt6Gui.dll Qt6Widgets.dll Qt6Network.dll Qt6Svg.dll \
-  msvcp140*.dll vcruntime140*.dll concrt140.dll "$lib/PySide6/")
-cp -r "$sp/PySide6/support" "$lib/PySide6/" 2>/dev/null || true
-for d in platforms imageformats iconengines tls styles; do
-  [[ -d $sp/PySide6/plugins/$d ]] && cp -r "$sp/PySide6/plugins/$d" "$lib/PySide6/plugins/"
-done
-rm -f "$lib/PySide6/plugins/imageformats/"{qpdf,qtiff,qwebp,qicns,qtga,qwbmp,qgif}.dll
-rm -f "$lib/PySide6/plugins/platforms/"{qdirect2d,qminimal,qoffscreen}.dll
-rm -f "$lib/PySide6/plugins/tls/qopensslbackend.dll"
-cp -r "$sp"/pyside6_essentials-*.dist-info "$sp"/shiboken6-*.dist-info "$lib/"
-stage_remote_app "$win/App/Remote/app"
-
-echo "==> windows: YukiTube.exe"
-cp -r "$root/portable/launcher" "$work/launcher"
-(
-  cd "$work/launcher"
-  mise exec "$GO" -- go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico "$root/windows/yukitube.ico" -o rsrc_windows_amd64.syso
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 mise exec "$GO" -- go build -trimpath -ldflags "-s -w -H=windowsgui" -o "$win/YukiTube.exe" .
-)
-
-crlf "$root/windows/shortcuts.ps1" "$win/App/shortcuts.ps1"
-cmd() { # file comment arguments
-  printf '@echo off\r\nrem %s\r\npowershell -NoProfile -ExecutionPolicy Bypass -File "%%~dp0App\\shortcuts.ps1" %s\r\npause\r\n' "$2" "$3" >"$win/$1"
-}
-cmd Creeaza-scurtaturi.cmd "Adds YukiTube to the Start menu and the desktop." ""
-cmd Sterge-scurtaturi.cmd "Removes the YukiTube shortcuts." "-Remove"
-crlf "$root/dist-docs/windows/README.txt" "$win/README.txt"
-crlf "$root/dist-docs/windows/INSTALARE.txt" "$win/INSTALARE.txt"
-crlf "$root/LICENSE" "$win/LICENSE.txt"
+$no_windows || build_windows_folder "$work/YukiTube"
 
 # ---------------------------------------------------------------- archives
 echo "==> archives"
@@ -207,15 +94,17 @@ exe=$dist/yukitube-$version-windows-x64-setup.exe
 rm -f "$txz" "$pkg" "$zip" "$exe"
 tar -C "$work" -cf - "yukitube-$version-linux-x86_64" | xz -9e -T0 >"$txz"
 cp "$root/pkgbuild/yukitube-$version-1-any.pkg.tar.zst" "$pkg"
-(cd "$work" && zip -qr -9 "$zip" YukiTube)
-echo "==> windows: installer"
-mkdir -p "$work/tmp"
-TMPDIR=$work/tmp "${MAKENSIS:-makensis}" -V2 -DVERSION="$version" -DSRC="$win" -DOUTFILE="$exe" "$root/windows/installer.nsi"
+if ! $no_windows; then
+  zip_windows_folder "$work/YukiTube" "$zip"
+  build_windows_installer "$work/YukiTube" "$exe"
+fi
 echo "==> android"
 apk=$dist/yukitube-$version-android.apk
 "$root/android/make-apk"
-(cd "$dist" && sha256sum "$(basename "$txz")" "$(basename "$pkg")" "$(basename "$zip")" "$(basename "$exe")" \
-  "$(basename "$apk")" >"yukitube-$version-SHA256SUMS")
+built=("$txz" "$pkg")
+$no_windows || built+=("$zip" "$exe")
+built+=("$apk")
+(cd "$dist" && sha256sum "${built[@]##*/}" >"yukitube-$version-SHA256SUMS")
 
 echo "Built:"
-ls -lh "$txz" "$pkg" "$zip" "$exe" "$apk"
+ls -lh "${built[@]}"
