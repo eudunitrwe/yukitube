@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -733,6 +733,10 @@ class Thumb(QWidget):
 
 
 class Logo(QWidget):
+    """The logo, also the music / YouTube switch: in music mode the strip
+    under the player has music only; in feed mode, YouTube's home feed."""
+    clicked = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         f = QFont(FONT_DISPLAY, 11)
@@ -740,16 +744,52 @@ class Logo(QWidget):
         f.setLetterSpacing(QFont.AbsoluteSpacing, 1.5)
         self.setFont(f)
         fm = QFontMetrics(f)
-        self.setFixedSize(fm.horizontalAdvance("YUKITUBE") + 30, 24)
+        self.text_w = fm.horizontalAdvance("YUKITUBE")
+        self.setFixedSize(self.text_w + 30 + 20, 24)
+        self.feed = False
+        self._hover = False
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set_feed(self, on):
+        self.feed = bool(on)
+        self.setToolTip(T("logo_to_music") if self.feed else T("logo_to_feed"))
+        self.update()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+
+    def mousePressEvent(self, e):
+        e.accept()  # not passed on: it would start moving the window
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
 
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        # the mode: a note (music only) or a house (YouTube's home feed)
+        if self._hover:
+            col = PINK if flat() else CYAN
+        elif classic():
+            col = "#e6e6f0"
+        else:
+            col = MUTED
+        isz = 14
+        pm = icons.pixmap("home" if self.feed else "music", QColor(col).name(), isz, self.devicePixelRatioF())
+        p.drawPixmap(QPointF(26 + self.text_w + 6, (self.height() - isz) / 2), pm)
         p.drawPixmap(QRectF(0, 2, 20, 20), logo_pixmap(int(20 * self.devicePixelRatioF())), QRectF(0, 0, int(20 * self.devicePixelRatioF()), int(20 * self.devicePixelRatioF())))
         fm = QFontMetrics(self.font())
         y = (self.height() + fm.ascent() - fm.descent()) / 2
         path = QPainterPath()
         path.addText(QPointF(26, y), self.font(), "YUKITUBE")
+        if self._hover:
+            p.setOpacity(0.8)
         if classic():
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(BEVEL_DARK))
@@ -1265,7 +1305,7 @@ class VideoView(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(T("tv_view_tip"))
         self.setMouseTracking(True)
-        self._over_btn = False
+        self._over_btn = None   # "full", "q" (the quality button) or None
         if full:
             self.setWindowTitle(APP_NAME)
             self.setAttribute(Qt.WA_DeleteOnClose)
@@ -1284,29 +1324,52 @@ class VideoView(QWidget):
         m = 16 if self.full else 8
         return QRectF(self.width() - s - m, self.height() - s - m, s, s)
 
+    def q_rect(self):
+        """The video quality button, left of the full-screen one."""
+        fr = self.full_rect()
+        w = 70 if self.full else 52
+        return QRectF(fr.left() - w - (8 if self.full else 6), fr.top(), w, fr.height())
+
+    def _btn_at(self, pos):
+        if self.full_rect().contains(pos):
+            return "full"
+        if self.q_rect().contains(pos):
+            return "q"
+        return None
+
     def mouseMoveEvent(self, e):
-        over = self.full_rect().contains(e.position())
+        over = self._btn_at(e.position())
         if over != self._over_btn:
             self._over_btn = over
-            self.setToolTip(T("tv_full_exit" if self.full else "tv_full") if over else T("tv_view_tip"))
+            if over == "full":
+                self.setToolTip(T("tv_full_exit" if self.full else "tv_full"))
+            elif over == "q":
+                self.setToolTip(self.win.quality_tip())
+            else:
+                self.setToolTip(T("tv_view_tip"))
             self.update()
 
     def leaveEvent(self, e):
         if self._over_btn:
-            self._over_btn = False
+            self._over_btn = None
             self.update()
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
-        if self.full_rect().contains(e.position()):
+        btn = self._btn_at(e.position())
+        if btn == "full":
             self._click.stop()
             self.win.toggle_video_full()
+            return
+        if btn == "q":
+            self._click.stop()
+            self.win.quality_menu(self, self.q_rect())
             return
         self._click.start(QApplication.doubleClickInterval())
 
     def mouseDoubleClickEvent(self, e):
-        if e.button() == Qt.LeftButton and not self.full_rect().contains(e.position()):
+        if e.button() == Qt.LeftButton and not self._btn_at(e.position()):
             self._click.stop()
             self.win.toggle_video_full()
 
@@ -1344,12 +1407,22 @@ class VideoView(QWidget):
             p.setPen(QColor("#9a9ab0"))
             p.setFont(QFont(FONT_UI, 10))
             p.drawText(r, Qt.AlignCenter, T("tv_waiting") if self.win.cur_key else T("tv_no_tab"))
+        # the video quality button
+        qr = self.q_rect()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 170 if self._over_btn == "q" else 110))
+        p.drawRoundedRect(qr, 6, 6)
+        qf = QFont(FONT_UI, 11 if self.full else 8)
+        qf.setWeight(QFont.Bold)
+        p.setFont(qf)
+        p.setPen(QColor("#ffffff" if self._over_btn == "q" else "#d8d8e8"))
+        p.drawText(qr, Qt.AlignCenter, self.win.quality_label())
         # the full-screen button
         br = self.full_rect()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 170 if self._over_btn else 110))
+        p.setBrush(QColor(0, 0, 0, 170 if self._over_btn == "full" else 110))
         p.drawRoundedRect(br, 6, 6)
-        col = "#ffffff" if self._over_btn else "#d8d8e8"
+        col = "#ffffff" if self._over_btn == "full" else "#d8d8e8"
         isz = int(br.width() * 0.7)
         pm = icons.pixmap("fullscreen_exit" if self.full else "fullscreen", col, isz, self.devicePixelRatioF())
         p.drawPixmap(QPointF(br.center().x() - isz / 2, br.center().y() - isz / 2), pm)
@@ -1475,8 +1548,9 @@ class RecsStrip(QWidget):
         self.tiles_w.setVisible(True)
 
     def retranslate(self):
-        self.title.setText(T("recs_title"))
-        self.btn_more.setToolTip(T("recs_more"))
+        feed = getattr(self.win, "feed_mode", False)
+        self.title.setText(T("feed_title" if feed else "recs_title"))
+        self.btn_more.setToolTip(T("feed_more" if feed else "recs_more"))
 
 
 class UpdateBar(QWidget):
@@ -1816,6 +1890,8 @@ class Player(QWidget):
         # recommendations
         self.history = recommend.History(self.settings)
         self.recs_on = self.settings.value("recs", "true") in (True, "true")
+        # the logo's switch: music only, or all of YouTube (the home feed)
+        self.feed_mode = self.settings.value("recs/feed", "false") in (True, "true")
         self.recs_req = 0
         self.recs_key = None       # "google" or "local": where the shown ones came from
         self.recs_loaded_at = 0.0
@@ -1836,6 +1912,7 @@ class Player(QWidget):
         self.q_list = ""
         self.q_index = -1
         self.tv_on = False
+        self.v_quality = str(self.settings.value("video_quality", "auto") or "auto")
         self.ws = WsServer(self)
         self.ws.frame.connect(self.on_frame)
         self.ws.userscript = userscript_bytes()
@@ -1880,6 +1957,8 @@ class Player(QWidget):
         hdr = QHBoxLayout()
         hdr.setSpacing(4)
         self.logo = Logo()
+        self.logo.set_feed(self.feed_mode)
+        self.logo.clicked.connect(self.toggle_feed)
         hdr.addWidget(self.logo)
         hdr.addSpacing(6)
         self.dot = StatusDot()
@@ -2052,6 +2131,7 @@ class Player(QWidget):
 
         # recommendations
         self.recs = RecsStrip(self)
+        self.recs.retranslate()
         self.recs.setFixedWidth(WIDTH - 24)
         self.recs.btn_more.clicked.connect(self.more_recs)
         for t in self.recs.tiles:
@@ -2272,6 +2352,7 @@ class Player(QWidget):
             self._show_lists_status()
         self.search_edit.setPlaceholderText(T("search_placeholder"))
         self.recs.retranslate()
+        self.logo.set_feed(self.feed_mode)
         if self.recs_key:
             self.load_recs()
         if self._upd_state:
@@ -3450,7 +3531,7 @@ class Player(QWidget):
         now = time.monotonic()
         if acc is None and now - self.started < 8:
             return  # YouTube is still starting
-        want = "google" if acc else "local"
+        want = ("feed:" if self.feed_mode else "") + ("google" if acc else "local")
         vid = self.cur_state.get("id")
         if want != self.recs_key:
             self.load_recs()
@@ -3469,10 +3550,20 @@ class Player(QWidget):
         self.recs_loaded_at = time.monotonic()
         self._recs_vid = self.cur_state.get("id")
         acc = self._signed_in()
-        self.recs_key = "google" if acc else "local"
+        self.recs_key = ("feed:" if self.feed_mode else "") + ("google" if acc else "local")
         if not self.recs.items:
             self.recs.set_status(T("recs_loading"))
         key, tab = self._youtube_tab()
+        if self.feed_mode:
+            if tab:
+                self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "feed", "reqId": req,
+                                           "value": {"seeds": self.history.seeds(3)}})
+                QTimer.singleShot(30000, lambda: self._feed_local(req) if req == self.recs_req and
+                                  not self._recs_done else None)
+                self._recs_done = False
+            else:
+                self._feed_local(req)
+            return
         if acc and tab:
             self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "recommend", "reqId": req,
                                        "value": {"seeds": self.history.seeds(3)}})
@@ -3489,6 +3580,13 @@ class Player(QWidget):
         self._recs_done = True
         cur = self.cur_state.get("id")
         items = [it for it in msg.get("items") or [] if it.get("id") != cur]
+        if msg.get("kind") == "feed":
+            if items:
+                self.recs.set_items(items, T("feed_source"))
+                self._fit()
+            else:
+                self._feed_local(req)
+            return
         if items:
             self.recs.set_items(items, T("recs_for_you"))
             self._fit()
@@ -3539,6 +3637,58 @@ class Player(QWidget):
             rep = self.net.get(self._yt_request(f"https://www.youtube.com/watch?v={seed}&list=RD{seed}&hl=en"))
             rep.finished.connect(lambda rep=rep, seed=seed: done(rep, seed))
 
+    def _feed_local(self, req):
+        """Without the YouTube page: what YouTube suggests next to what
+        plays now and what is played most here — any videos, not only songs."""
+        self._recs_done = True
+        cur = self.cur_state.get("id")
+        seeds = self.history.seeds(3)
+        if cur and cur not in seeds:
+            seeds = [cur] + seeds[:2]
+        if not seeds:
+            self.recs.items = []
+            self.recs.set_status(T("recs_empty"))
+            return
+        got = {}
+
+        def done(rep, seed):
+            rep.deleteLater()
+            items = []
+            if rep.error() == QNetworkReply.NoError:
+                try:
+                    items = ytsearch.parse_videos(bytes(rep.readAll().data()).decode("utf-8", "replace"), 25)
+                except Exception:  # noqa: BLE001 — a page YouTube changed: nothing from it
+                    items = []
+            got[seed] = items
+            if len(got) < len(seeds) or req != self.recs_req:
+                return
+            merged = recommend.merge([got[s] for s in seeds], exclude=seeds + [cur], limit=40)
+            if merged:
+                self.recs.set_items(merged, T("feed_related"))
+            elif not self.recs.items:
+                self.recs.set_status(T("feed_failed"))
+            self._fit()
+
+        for seed in seeds:
+            rep = self.net.get(self._yt_request(f"https://www.youtube.com/watch?v={seed}&hl=en"))
+            rep.finished.connect(lambda rep=rep, seed=seed: done(rep, seed))
+
+    def toggle_feed(self):
+        """The logo: music only <-> all of YouTube (the home feed)."""
+        self.feed_mode = not self.feed_mode
+        self.settings.setValue("recs/feed", self.feed_mode)
+        self.logo.set_feed(self.feed_mode)
+        self.recs.retranslate()
+        self.recs.items = []
+        self.recs.source.setText("")
+        self.recs_key = None  # loaded below, not twice
+        if not self.recs_on:
+            self.set_recs_on(True)
+        if self.mini:
+            self.toggle_mini()
+        if self.recs.isVisible():
+            self.load_recs()
+
     def more_recs(self):
         if not self.recs.next_page():
             self.load_recs()
@@ -3576,7 +3726,8 @@ class Player(QWidget):
             self.tv_timer.start(2500)
         else:
             self.tv_timer.stop()
-            self.cmd("video", {"on": False})
+            # Only the sound is heard now: the lightest picture is enough.
+            self.cmd("video", {"on": False, "q": "tiny"})
             if self.video_full:
                 self.video_full.close()
 
@@ -3584,7 +3735,60 @@ class Player(QWidget):
         w = self.video.width() * self.devicePixelRatioF()
         if self.video_full:
             w = max(w, self.video_full.width() * self.video_full.devicePixelRatioF())
-        self.cmd("video", {"on": True, "w": int(min(1920, w)), "fps": 25})
+        self.cmd("video", {"on": True, "w": int(min(1920, w)), "fps": 25, "q": self._want_quality(w)})
+
+    # ------------------------------------------------------- video quality
+    # YouTube's names for the qualities, best first, and how they are shown.
+    QUALITIES = [("highres", "4320p"), ("hd2880", "2880p"), ("hd2160", "2160p"), ("hd1440", "1440p"),
+                 ("hd1080", "1080p"), ("hd720", "720p"), ("large", "480p"), ("medium", "360p"),
+                 ("small", "240p"), ("tiny", "144p")]
+
+    def _want_quality(self, w):
+        """The quality picked, or for Auto the one that fits a picture w
+        pixels wide (the frames are never wider than that)."""
+        if self.v_quality != "auto":
+            return self.v_quality
+        for q, lim in (("tiny", 256), ("small", 426), ("medium", 640), ("large", 854), ("hd720", 1280)):
+            if w <= lim:
+                return q
+        return "hd1080"
+
+    def quality_label(self):
+        if self.v_quality == "auto":
+            return T("q_auto").upper()
+        return dict(self.QUALITIES).get(self.v_quality, self.v_quality)
+
+    def quality_tip(self):
+        now = dict(self.QUALITIES).get(self.cur_state.get("quality") or "", "")
+        return T("q_tip") + (f"  ·  {now}" if now else "")
+
+    def quality_menu(self, view, rect):
+        m = QMenu(view)
+        m.setToolTipsVisible(True)
+        have = [q for q in (self.cur_state.get("qualities") or []) if q in dict(self.QUALITIES)]
+        levels = [(q, lbl) for q, lbl in self.QUALITIES if q in have] or self.QUALITIES[4:]
+        now = self.cur_state.get("quality") or ""
+        a = m.addAction(T("q_auto") + (f"  ({dict(self.QUALITIES)[now]})" if self.v_quality == "auto" and
+                                       now in dict(self.QUALITIES) else ""), lambda: self.set_quality("auto"))
+        a.setCheckable(True)
+        a.setChecked(self.v_quality == "auto")
+        a.setToolTip(T("q_auto_tip"))
+        m.addSeparator()
+        for q, lbl in levels:
+            a = m.addAction(lbl, lambda q=q: self.set_quality(q))
+            a.setCheckable(True)
+            a.setChecked(self.v_quality == q)
+        h = m.sizeHint().height()
+        m.exec(view.mapToGlobal(QPoint(int(rect.left()), int(rect.top()) - h - 4)))
+
+    def set_quality(self, q):
+        self.v_quality = q
+        self.settings.setValue("video_quality", q)
+        for v in (self.video, self.video_full):
+            if v:
+                v.update()
+        if self.tv_on:
+            self._ask_video()
 
     def on_frame(self, tab, data):
         if not self.tv_on or tab != self.cur_key:

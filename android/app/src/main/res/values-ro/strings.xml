@@ -55,4 +55,9 @@
     <string name="exit">Închide YukiTube</string>
     <string name="ad">Sar peste o reclamă…</string>
     <string name="background_hint">Cântă și cu ecranul stins. Închide din ⚙ sau din notificare.</string>
+    <string name="youtube_for_you">YOUTUBE PENTRU TINE</string>
+    <string name="logo_to_feed">Doar muzică — atinge ca să vezi tot YouTube-ul</string>
+    <string name="logo_to_music">Feed YouTube — atinge ca să revii la muzică</string>
+    <string name="quality">Calitatea video</string>
+    <string name="quality_auto">Auto</string>
 </resources>

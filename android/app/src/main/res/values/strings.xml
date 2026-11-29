@@ -56,4 +56,9 @@
     <string name="exit">Quit YukiTube</string>
     <string name="ad">Skipping an ad…</string>
     <string name="background_hint">Keeps playing with the screen off. Quit from ⚙ or the notification.</string>
+    <string name="youtube_for_you">YOUTUBE FOR YOU</string>
+    <string name="logo_to_feed">Music only — tap to see all of YouTube</string>
+    <string name="logo_to_music">YouTube feed — tap to go back to music only</string>
+    <string name="quality">Video quality</string>
+    <string name="quality_auto">Auto</string>
 </resources>

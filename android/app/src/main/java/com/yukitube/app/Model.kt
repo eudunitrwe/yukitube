@@ -55,6 +55,9 @@ data class PlayerState(
     val avatar: String = "",
     val next: Item? = null,
     val list: String = "",
+    /** The video quality playing now ("hd720"…) and the ones the video has. */
+    val quality: String = "",
+    val qualities: List<String> = emptyList(),
     /** When this state was received (to move the time on between messages). */
     val at: Long = System.currentTimeMillis(),
 ) {
@@ -88,9 +91,28 @@ data class PlayerState(
                 avatar = acc?.optString("avatar") ?: "",
                 next = Item.from(o.optJSONObject("next")),
                 list = o.optString("list"),
+                quality = o.optString("quality"),
+                qualities = o.optJSONArray("qualities")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+                    ?: emptyList(),
             )
         }
     }
+}
+
+/** YouTube's names for the video qualities, best first, as they are shown. */
+val QUALITIES = listOf(
+    "highres" to "4320p", "hd2880" to "2880p", "hd2160" to "2160p", "hd1440" to "1440p", "hd1080" to "1080p",
+    "hd720" to "720p", "large" to "480p", "medium" to "360p", "small" to "240p", "tiny" to "144p",
+)
+
+/** For "auto": the quality that fits a picture [px] pixels wide. */
+fun qualityFor(px: Int): String = when {
+    px <= 256 -> "tiny"
+    px <= 426 -> "small"
+    px <= 640 -> "medium"
+    px <= 854 -> "large"
+    px <= 1280 -> "hd720"
+    else -> "hd1080"
 }
 
 fun fmtTime(s: Double): String {

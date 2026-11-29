@@ -304,6 +304,28 @@ STRINGS = {
     "recs_failed": {"en": "Recommendations could not be loaded.", "ro": "Recomandările nu s-au putut încărca.",
                     "ru": "Не удалось загрузить рекомендации."},
     "recs_more": {"en": "More music", "ro": "Altă muzică", "ru": "Другая музыка"},
+
+    # the logo: music only / all of YouTube
+    "feed_title": {"en": "YOUTUBE FOR YOU", "ro": "YOUTUBE PENTRU TINE", "ru": "YOUTUBE ДЛЯ ВАС"},
+    "feed_source": {"en": "your YouTube home page", "ro": "pagina ta principală YouTube",
+                    "ru": "ваша главная страница YouTube"},
+    "feed_more": {"en": "More videos", "ro": "Alte videoclipuri", "ru": "Другие видео"},
+    "feed_related": {"en": "suggested next to what you play", "ro": "sugerate lângă ce asculți",
+                     "ru": "рекомендации рядом с тем, что вы слушаете"},
+    "feed_failed": {"en": "The YouTube feed could not be loaded.", "ro": "Feed-ul YouTube nu s-a putut încărca.",
+                    "ru": "Не удалось загрузить ленту YouTube."},
+    "logo_to_feed": {"en": "Music mode — click to see all of YouTube (your home feed)",
+                     "ro": "Mod muzică — click ca să vezi tot YouTube-ul (feed-ul principal)",
+                     "ru": "Режим музыки — щелчок: весь YouTube (главная лента)"},
+    "logo_to_music": {"en": "YouTube feed — click to go back to music only",
+                      "ro": "Feed YouTube — click ca să revii doar la muzică",
+                      "ru": "Лента YouTube — щелчок: снова только музыка"},
+
+    # video quality
+    "q_tip": {"en": "Video quality", "ro": "Calitatea video", "ru": "Качество видео"},
+    "q_auto": {"en": "Auto", "ro": "Auto", "ru": "Авто"},
+    "q_auto_tip": {"en": "Auto — matches the size of the picture", "ro": "Auto — după mărimea imaginii",
+                   "ru": "Авто — по размеру картинки"},
 }
 
 

@@ -34,6 +34,9 @@ class UiModel(private val engine: Engine) {
     var videoMode by mutableStateOf(false)
     var fullScreen by mutableStateOf(false)
     var skin by mutableStateOf(skinOf(Prefs.skin))
+    /** The logo's switch: music only, or all of YouTube (the home feed). */
+    var feedMode by mutableStateOf(Prefs.feedMode)
+    var quality by mutableStateOf(Prefs.quality)
 
     var recs by mutableStateOf<Load<List<Item>>>(Load.Idle)
     var query by mutableStateOf("")
@@ -50,10 +53,24 @@ class UiModel(private val engine: Engine) {
     var checking by mutableStateOf(false)
 
     private var searchJob: Job? = null
+    private var recsGen = 0
 
     fun chooseSkin(s: Skin) {
         skin = s
         Prefs.skin = s.key
+    }
+
+    fun toggleFeed() {
+        feedMode = !feedMode
+        Prefs.feedMode = feedMode
+        tab = Tab.HOME
+        recs = Load.Idle
+        loadRecs()
+    }
+
+    fun chooseQuality(q: String) {
+        quality = q
+        Prefs.quality = q
     }
 
     private fun err(e: Throwable) = (e.message ?: e.javaClass.simpleName)
@@ -63,19 +80,30 @@ class UiModel(private val engine: Engine) {
     fun loadRecs() {
         if (recs is Load.Loading) return
         recs = Load.Loading
+        val feed = feedMode
+        val gen = ++recsGen
         scope.launch {
-            recs = try {
+            val got: Load<List<Item>> = try {
                 val seeds = JSONArray().apply { Prefs.recent().take(6).forEach { put(it.id) } }
-                val r = engine.request("recommend", JSONObject().put("seeds", seeds), 45000)
-                var items = Item.list(r.optJSONArray("items"))
-                if (items.isEmpty()) {
-                    // Nothing heard yet and no Music tab in this region: music
-                    // YouTube finds for "music", until there is something to go on.
-                    val s = engine.request("search", "music mix")
-                    items = Item.list(s.optJSONArray("items"))
+                if (feed) {
+                    // YouTube's home feed (all of it, not only music).
+                    val r = engine.request("feed", JSONObject().put("seeds", seeds), 45000)
+                    val items = Item.list(r.optJSONArray("items"))
+                    if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
+                } else {
+                    val r = engine.request("recommend", JSONObject().put("seeds", seeds), 45000)
+                    var items = Item.list(r.optJSONArray("items"))
+                    if (items.isEmpty()) {
+                        // Nothing heard yet and no Music tab in this region: music
+                        // YouTube finds for "music", until there is something to go on.
+                        val s = engine.request("search", "music mix")
+                        items = Item.list(s.optJSONArray("items"))
+                    }
+                    if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
                 }
-                if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
             } catch (e: Throwable) { Load.Failed(err(e)) }
+            // After a switch of the logo meanwhile, this answer is for the other mode.
+            if (gen == recsGen) recs = got
         }
     }
 

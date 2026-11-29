@@ -43,6 +43,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -101,6 +104,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -116,6 +120,8 @@ import com.yukitube.app.Engine
 import com.yukitube.app.Item
 import com.yukitube.app.PlaybackService
 import com.yukitube.app.PlayerState
+import com.yukitube.app.QUALITIES
+import com.yukitube.app.qualityFor
 import com.yukitube.app.R
 import com.yukitube.app.fmtTime
 import kotlinx.coroutines.delay
@@ -139,6 +145,21 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val keyboard = WindowInsets.isImeVisible
     LaunchedEffect(ready) { if (ready && ui.recs is Load.Idle) ui.loadRecs() }
+    // The video quality: the one picked (or for Auto, the one that fits the
+    // picture) in video mode; the lightest when only the sound is heard.
+    val screenW = with(LocalDensity.current) {
+        LocalConfiguration.current.run { maxOf(screenWidthDp, screenHeightDp) }.dp.roundToPx()
+    }
+    val holeW = hole.width.toInt()
+    LaunchedEffect(ready, ui.videoMode, ui.fullScreen, ui.quality, holeW, screenW, state.id) {
+        if (!ready) return@LaunchedEffect
+        val q = when {
+            !ui.videoMode -> "tiny"
+            ui.quality != "auto" -> ui.quality
+            else -> qualityFor(if (ui.fullScreen || holeW <= 0) screenW else holeW)
+        }
+        engine.cmd("quality", q)
+    }
 
     if (ui.fullScreen && !signingIn) {
         FullScreenVideo(ui, engine, state, placeWeb)
@@ -204,18 +225,30 @@ private fun TopBar(ui: UiModel, engine: Engine, state: PlayerState, ready: Boole
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            androidx.compose.foundation.Image(
-                painterResource(R.drawable.logo), null,
-                Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "YukiTube",
-                color = skin.text,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                style = if (skin.glow) TextStyle(shadow = Shadow(skin.accent, Offset.Zero, 18f)) else TextStyle.Default,
-            )
+            // The logo is also the switch: music only <-> all of YouTube.
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).clickable { ui.toggleFeed() }.padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.foundation.Image(
+                    painterResource(R.drawable.logo), null,
+                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "YukiTube",
+                    color = skin.text,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    style = if (skin.glow) TextStyle(shadow = Shadow(skin.accent, Offset.Zero, 18f)) else TextStyle.Default,
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    if (ui.feedMode) Icons.Rounded.Home else Icons.Rounded.MusicNote,
+                    stringResource(if (ui.feedMode) R.string.logo_to_music else R.string.logo_to_feed),
+                    tint = skin.accent2, modifier = Modifier.size(18.dp),
+                )
+            }
             if (!ready) {
                 Spacer(Modifier.width(8.dp))
                 CircularProgressIndicator(Modifier.size(14.dp), color = skin.accent2, strokeWidth = 2.dp)
@@ -335,11 +368,15 @@ private fun PlayerCard(
                 )
             }
         } else {
-            Box(
-                Modifier.align(Alignment.BottomEnd).padding(6.dp).size(36.dp)
-                    .background(Color(0x88000000), CircleShape).clickable { ui.fullScreen = true },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Fullscreen, stringResource(R.string.full_screen), tint = Color.White) }
+            Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                QualityButton(ui, state, big = false)
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(36.dp)
+                        .background(Color(0x88000000), CircleShape).clickable { ui.fullScreen = true },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Fullscreen, stringResource(R.string.full_screen), tint = Color.White) }
+            }
         }
         if (state.ad) {
             Text(
@@ -539,10 +576,49 @@ private fun FullScreenVideo(ui: UiModel, engine: Engine, state: PlayerState, pla
                     Spacer(Modifier.width(24.dp))
                     FsIcon(Icons.Rounded.SkipNext, 40) { engine.cmd("next") }
                 }
-                Box(Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                Row(Modifier.align(Alignment.BottomEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QualityButton(ui, state, big = true)
+                    Spacer(Modifier.width(12.dp))
                     FsIcon(Icons.Rounded.FullscreenExit, 32) { ui.fullScreen = false }
                 }
             }
+        }
+    }
+}
+
+/** The video quality, next to the full-screen button: Auto or one of the
+ *  qualities the video has. */
+@Composable
+private fun QualityButton(ui: UiModel, state: PlayerState, big: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val labels = QUALITIES.toMap()
+    val auto = stringResource(R.string.quality_auto)
+    Box {
+        Box(
+            Modifier.height(if (big) 56.dp else 36.dp).clip(RoundedCornerShape(50))
+                .background(Color(if (big) 0x66000000 else 0x88000000)).clickable { open = true }
+                .padding(horizontal = if (big) 18.dp else 11.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (ui.quality == "auto") auto.uppercase() else labels[ui.quality] ?: ui.quality,
+                color = Color.White, fontSize = if (big) 15.sp else 12.sp, fontWeight = FontWeight.Bold,
+            )
+        }
+        DropdownMenu(open, { open = false }) {
+            val now = labels[state.quality]
+            val levels = QUALITIES.filter { it.first in state.qualities }.ifEmpty { QUALITIES.drop(4) }
+            val item: @Composable (String, String) -> Unit = { q, label ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = {
+                        if (ui.quality == q) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp))
+                    },
+                    onClick = { open = false; ui.chooseQuality(q) },
+                )
+            }
+            item("auto", auto + if (ui.quality == "auto" && now != null) "  ($now)" else "")
+            levels.forEach { (q, label) -> item(q, label) }
         }
     }
 }
@@ -563,7 +639,11 @@ private fun Panel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolea
     // second and the lists need not be drawn again for it.
     when (ui.tab) {
         Tab.HOME -> ItemList(
-            header = { SectionHeader(stringResource(R.string.music_for_you)) { ui.recs = Load.Idle; ui.loadRecs() } },
+            header = {
+                SectionHeader(stringResource(if (ui.feedMode) R.string.youtube_for_you else R.string.music_for_you)) {
+                    ui.recs = Load.Idle; ui.loadRecs()
+                }
+            },
             load = ui.recs, onRetry = { ui.loadRecs() }, current = current,
         ) { _, it -> engine.play(it) }
         Tab.SEARCH -> SearchPanel(ui, engine, current)

@@ -197,6 +197,8 @@ function createYukiAgent(send, sendFrame) {
       hasPrev: visible(prevBtn),
       lastPlayed,
       account: account(),
+      quality: quality(),
+      qualities: qualities(),
       next: nextInfo(),
       list: listId(),
       host: location.hostname,
@@ -210,7 +212,7 @@ function createYukiAgent(send, sendFrame) {
 
   function push(force) {
     const s = state();
-    const sig = [s.id, s.next && s.next.id, s.list, s.title, s.paused, Math.floor(s.time), s.volume, s.muted, s.rate, s.loop, s.ad, s.liked, s.duration].join("|");
+    const sig = [s.id, s.next && s.next.id, s.list, s.title, s.paused, Math.floor(s.time), s.volume, s.muted, s.rate, s.loop, s.ad, s.liked, s.duration, s.quality, s.qualities.join(",")].join("|");
     const now = Date.now();
     if (force || sig !== lastSig || now - lastSent > 2500) {
       lastSig = sig;
@@ -491,6 +493,33 @@ function createYukiAgent(send, sendFrame) {
     send({ type: "recommendations", reqId, items, error, loggedIn: account().loggedIn, fresh: recent.length > 0 });
   }
 
+  // All of YouTube, not only music: the home page's feed (for the account
+  // signed in, or for what this browser watched), then, when that is thin
+  // (signed out, no history), what YouTube suggests next to what was played
+  // here lately.
+  async function feed(reqId, val) {
+    let items = [], error = "";
+    try {
+      if (isMusic) throw new Error("feed only from www.youtube.com");
+      try { items = await pageVideos("/", 60); } catch (e) { items = []; }
+      if (items.length < 10) {
+        const seeds = [];
+        const cur = videoId();
+        if (cur) seeds.push(cur);
+        for (const id of (val && Array.isArray(val.seeds) ? val.seeds.map(String) : [])) {
+          if (seeds.length >= 3) break;
+          if (!seeds.includes(id)) seeds.push(id);
+        }
+        const rel = await Promise.all(seeds.map((id) => pageVideos("/watch?v=" + encodeURIComponent(id), 25).catch(() => [])));
+        const seen = new Set(items.map((v) => v.id).concat(seeds));
+        for (let i = 0; i < 25; i++) rel.forEach((r) => { const v = r[i]; if (v && v.id && !seen.has(v.id)) { seen.add(v.id); items.push(v); } });
+      }
+      items = items.slice(0, 60);
+      if (!items.length) throw new Error("empty feed");
+    } catch (e) { error = String(e && e.message || e); }
+    send({ type: "recommendations", reqId, items, error, kind: "feed", loggedIn: account().loggedIn });
+  }
+
   // ------------------------------------------------------------ playlists
   // Playlists in a page's data: the newer lockups (playlists, albums, mixes)
   // and the older renderers. Each one: the list's id, its first video (for
@@ -682,6 +711,54 @@ function createYukiAgent(send, sendFrame) {
     if (id) navigate(id, 0, list, Number(val.index) || 0);
   }
 
+  // -------------------------------------------------------------- quality
+  // The video quality the remote picked ("hd720", "large"…, or "auto"). It
+  // holds for every video the page plays next; when a video does not have
+  // it, the nearest lower one it has.
+  const QORDER = ["highres", "hd2880", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny"];
+  let wantQ = "", qKey = "", qTries = 0, qAt = 0;
+  function qualities() {
+    const r = call("getAvailableQualityLevels");
+    return (r.ok && Array.isArray(r.v) ? Array.from(r.v) : []).filter((q) => QORDER.includes(q));
+  }
+  function quality() {
+    const r = call("getPlaybackQuality");
+    return r.ok && typeof r.v === "string" ? r.v : "";
+  }
+  function setQuality(q) {
+    q = String(q || "");
+    if (q !== "auto" && !QORDER.includes(q)) return;
+    if (q !== wantQ) { wantQ = q; qKey = ""; qAt = 0; }
+    applyQuality();
+  }
+  function applyQuality() {
+    if (!wantQ || isMusic || $("#movie_player.ad-showing")) return;
+    const levels = qualities();
+    if (!levels.length) return;
+    let target = wantQ;
+    if (target !== "auto" && !levels.includes(target)) {
+      const i = QORDER.indexOf(target);
+      target = levels.find((q) => QORDER.indexOf(q) >= i) || levels[levels.length - 1];
+    }
+    const key = videoId() + "|" + target;
+    if (key !== qKey) { qKey = key; qTries = 0; }
+    const now = Date.now();
+    // A few tries a couple of seconds apart: YouTube may reset it while the
+    // video starts; after that it is left alone.
+    if (qTries >= 4 || now - qAt < 2000) return;
+    if (target === "auto") {
+      qTries = 4;
+      call("setPlaybackQualityRange", "auto", "auto");
+      return;
+    }
+    if (quality() === target) { qTries = 4; return; }
+    qTries++;
+    qAt = now;
+    call("setPlaybackQualityRange", target, target);
+    call("setPlaybackQuality", target);
+    setTimeout(() => push(true), 1500);
+  }
+
   // ---------------------------------------------------------------- video
   // The remote's video mode: frames of the playing video, drawn into a
   // canvas and sent as JPEG, while the remote keeps asking (every few
@@ -714,6 +791,7 @@ function createYukiAgent(send, sendFrame) {
   }
 
   function videoMode(val) {
+    if (val && val.q) setQuality(val.q);
     if (!sendFrame) return;
     if (!val || !val.on) { videoUntil = 0; return; }
     videoW = Math.max(160, Math.min(1920, Number(val.w) || 854));
@@ -763,10 +841,12 @@ function createYukiAgent(send, sendFrame) {
       case "open": if (val && val.id) navigate(String(val.id), val.t); break;
       case "search": search(String(val || ""), msg.reqId); return;
       case "recommend": recommend(msg.reqId, val); return;
+      case "feed": feed(msg.reqId, val); return;
       case "playlists": playlists(msg.reqId, val); return;
       case "playlistItems": if (val && val.list) playlistItems(msg.reqId, val); return;
       case "openList": if (val && val.list) openList(val); break;
       case "video": videoMode(val); return;
+      case "quality": setQuality(val && typeof val === "object" ? val.q : val); return;
       case "queue": queue(msg.reqId); return;
       case "focus": window.focus(); break;
     }
@@ -820,7 +900,7 @@ function createYukiAgent(send, sendFrame) {
     setTimeout(() => push(true), 3000);
   }
 
-  setInterval(() => { try { proceedWarning(); } catch (e) {} push(false); }, 500);
+  setInterval(() => { try { proceedWarning(); } catch (e) {} try { applyQuality(); } catch (e) {} push(false); }, 500);
   document.addEventListener("play", () => push(true), true);
   document.addEventListener("pause", () => push(true), true);
   document.addEventListener("volumechange", () => push(true), true);

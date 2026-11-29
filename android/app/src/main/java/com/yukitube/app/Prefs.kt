@@ -18,6 +18,16 @@ object Prefs {
         get() = sp.getString("skin", "retrowave") ?: "retrowave"
         set(v) = sp.edit().putString("skin", v).apply()
 
+    /** The logo's switch: false = music only, true = YouTube's home feed. */
+    var feedMode: Boolean
+        get() = sp.getBoolean("feed_mode", false)
+        set(v) = sp.edit().putBoolean("feed_mode", v).apply()
+
+    /** The video quality picked in video mode ("auto", "hd720"…). */
+    var quality: String
+        get() = sp.getString("quality", "auto") ?: "auto"
+        set(v) = sp.edit().putString("quality", v).apply()
+
     var lastUpdateCheck: Long
         get() = sp.getLong("update_check", 0)
         set(v) = sp.edit().putLong("update_check", v).apply()
