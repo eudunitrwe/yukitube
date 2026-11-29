@@ -70,7 +70,13 @@ build_windows_folder() {
   # The official installer is a 7-Zip archive; its core/ folder is the program.
   rm -rf "$work/setup"
   mkdir -p "$work/setup"
-  bsdtar -xf "$setup" -C "$work/setup"
+  # 7-Zip where it is installed: some bsdtar builds (Ubuntu's) do not read
+  # the installer's self-extracting archive.
+  if command -v 7z >/dev/null; then
+    7z x -y -bd -o"$work/setup" "$setup" >/dev/null
+  else
+    bsdtar -xf "$setup" -C "$work/setup"
+  fi
   [[ -f $work/setup/core/firefox.exe ]] || { echo "No firefox.exe in the installer" >&2; exit 1; }
   mv "$work/setup/core" "$win/App/Firefox"
   # Not needed by a portable YukiTube, and loaded only on demand: the updater
