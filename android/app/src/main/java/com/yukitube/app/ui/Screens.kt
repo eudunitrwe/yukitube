@@ -1,5 +1,10 @@
 package com.yukitube.app.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.lerp
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -126,6 +131,11 @@ import com.yukitube.app.R
 import com.yukitube.app.fmtTime
 import kotlinx.coroutines.delay
 
+/** The logo's colors in the YouTube feed mode, as on the desktop (deeper on
+ *  light skins). */
+private val FEED_DARK = listOf(Color(0xFFFF4B5C), Color(0xFFFF8A3D), Color(0xFFFFD166))
+private val FEED_LIGHT = listOf(Color(0xFFD93025), Color(0xFFE8590C), Color(0xFFE09F00))
+
 /** Where the page's WebView goes, in pixels of the window. */
 data class WebPlace(val left: Int, val top: Int, val right: Int, val bottom: Int, val corner: Float, val front: Boolean)
 
@@ -241,18 +251,39 @@ private fun TopBar(ui: UiModel, engine: Engine, state: PlayerState, ready: Boole
                     Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    "YukiTube",
-                    color = skin.text,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    style = if (skin.glow) TextStyle(shadow = Shadow(skin.accent, Offset.Zero, 18f)) else TextStyle.Default,
-                )
+                // The skin's colors for music; a warm red-to-gold for the
+                // YouTube feed, fading from one to the other.
+                val feedCols = if (skin.light) FEED_LIGHT else FEED_DARK
+                val mix by animateFloatAsState(if (ui.feedMode) 1f else 0f, tween(300), label = "logo")
+                Box {
+                    if (mix < 1f) {
+                        Text(
+                            "YukiTube",
+                            color = skin.text,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            style = if (skin.glow) TextStyle(shadow = Shadow(skin.accent, Offset.Zero, 18f)) else TextStyle.Default,
+                            modifier = Modifier.alpha(1f - mix),
+                        )
+                    }
+                    if (mix > 0f) {
+                        Text(
+                            "YukiTube",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            style = TextStyle(
+                                brush = Brush.horizontalGradient(feedCols),
+                                shadow = if (skin.glow) Shadow(feedCols[0], Offset.Zero, 18f) else null,
+                            ),
+                            modifier = Modifier.alpha(mix),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     if (ui.feedMode) Icons.Rounded.Home else Icons.Rounded.MusicNote,
                     stringResource(if (ui.feedMode) R.string.logo_to_music else R.string.logo_to_feed),
-                    tint = skin.accent2, modifier = Modifier.size(18.dp),
+                    tint = lerp(skin.accent2, feedCols[0], mix), modifier = Modifier.size(18.dp),
                 )
             }
             if (!ready) {
@@ -644,7 +675,7 @@ private fun Panel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolea
     // Only the song playing and the account: the player's state changes every
     // second and the lists need not be drawn again for it.
     when (ui.tab) {
-        Tab.HOME -> ItemList(
+        Tab.HOME -> if (ui.feedMode) FeedPanel(ui, engine, current) else ItemList(
             header = {
                 SectionHeader(stringResource(if (ui.feedMode) R.string.youtube_for_you else R.string.music_for_you)) {
                     ui.recs = Load.Idle; ui.loadRecs()
@@ -656,6 +687,85 @@ private fun Panel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolea
         Tab.LISTS -> ListsPanel(ui, engine, current, loggedIn)
         Tab.QUEUE -> QueuePanel(ui, engine, current)
         Tab.SETTINGS -> SettingsPanel(ui)
+    }
+}
+
+// The YouTube feed (the logo's 🏠 mode): big cards in one column, as
+// YouTube's app shows it; its next videos come as it is scrolled down.
+@Composable
+private fun FeedPanel(ui: UiModel, engine: Engine, current: String) {
+    val skin = LocalSkin.current
+    Column(Modifier.fillMaxSize()) {
+        SectionHeader(stringResource(R.string.youtube_for_you)) { ui.recs = Load.Idle; ui.loadRecs() }
+        when (val load = ui.recs) {
+            is Load.Idle, is Load.Loading -> Centered { CircularProgressIndicator(color = skin.accent) }
+            is Load.Failed -> Centered { ErrorText(load.msg) { ui.loadRecs() } }
+            is Load.Done -> {
+                if (load.v.isEmpty()) {
+                    Centered { Text(stringResource(R.string.empty), color = skin.muted) }
+                    return@Column
+                }
+                val list = rememberLazyListState()
+                val nearEnd by remember {
+                    derivedStateOf {
+                        val info = list.layoutInfo
+                        val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
+                    }
+                }
+                LaunchedEffect(nearEnd, load.v.size) { if (nearEnd) ui.feedMore() }
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = list,
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    itemsIndexed(load.v, key = { i, it -> "$i-${it.id}" }) { _, it ->
+                        FeedCard(it, playing = it.id.isNotEmpty() && it.id == current) { ui.feedVideo(); engine.play(it) }
+                    }
+                    item(key = "more") {
+                        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                            when {
+                                ui.feedLoadingMore -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), color = skin.accent, strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(stringResource(R.string.feed_loading_more), color = skin.muted, fontSize = 12.sp)
+                                }
+                                ui.feedEnd -> Text(stringResource(R.string.feed_end), color = skin.muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedCard(it: Item, playing: Boolean, onClick: () -> Unit) {
+    val skin = LocalSkin.current
+    val shape = RoundedCornerShape(skin.radius)
+    Column(Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(skin.card)
+                .then(if (playing) Modifier.border(2.dp, skin.accent, shape) else Modifier),
+        ) {
+            AsyncImage(it.thumbBig, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (it.duration.isNotEmpty()) {
+                Text(
+                    it.duration, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        .background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(it.title, color = if (playing) skin.accent else skin.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
+        val sub = listOf(it.channel, it.views).filter { s -> s.isNotEmpty() }.joinToString(" · ")
+        if (sub.isNotEmpty()) {
+            Text(sub, color = skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp))
+        }
     }
 }
 

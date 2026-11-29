@@ -42,6 +42,11 @@ class UiModel(private val engine: Engine) {
     val playerShown: Boolean get() = !feedMode || feedCtl
 
     var recs by mutableStateOf<Load<List<Item>>>(Load.Idle)
+    /** The feed scrolled down: its next videos are coming / there are no more. */
+    var feedLoadingMore by mutableStateOf(false)
+    var feedEnd by mutableStateOf(false)
+    /** The token for the feed's next rows (YouTube's continuation). */
+    private var feedNext = ""
     var query by mutableStateOf("")
     var results by mutableStateOf<Load<List<Item>>>(Load.Idle)
     var listsMine by mutableStateOf(false)
@@ -83,9 +88,11 @@ class UiModel(private val engine: Engine) {
         val st = engine.state.value
         seenId = st.id
         if (feedMode) {
-            // The video loaded is watched now: video mode and its player.
-            // Without one, the player comes with the first video opened.
+            // Video mode, always. The video loaded is watched now, with its
+            // player; without one, the player comes with the first video
+            // opened (until then the feed has the whole screen).
             feedCtl = false
+            videoMode = true
             if (st.id.isNotEmpty()) feedVideo()
         } else {
             // Music: only the sound.
@@ -115,13 +122,18 @@ class UiModel(private val engine: Engine) {
         recs = Load.Loading
         val feed = feedMode
         val gen = ++recsGen
+        feedLoadingMore = false
+        feedEnd = false
+        feedNext = ""
         scope.launch {
+            var next = ""
             val got: Load<List<Item>> = try {
                 val seeds = JSONArray().apply { Prefs.recent().take(6).forEach { put(it.id) } }
                 if (feed) {
                     // YouTube's home feed (all of it, not only music).
                     val r = engine.request("feed", JSONObject().put("seeds", seeds), 45000)
                     val items = Item.list(r.optJSONArray("items"))
+                    next = r.optString("next")
                     if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
                 } else {
                     val r = engine.request("recommend", JSONObject().put("seeds", seeds), 45000)
@@ -136,7 +148,35 @@ class UiModel(private val engine: Engine) {
                 }
             } catch (e: Throwable) { Load.Failed(err(e)) }
             // After a switch of the logo meanwhile, this answer is for the other mode.
-            if (gen == recsGen) recs = got
+            if (gen == recsGen) { recs = got; feedNext = next }
+        }
+    }
+
+    /** The feed was scrolled near its end: its next videos — YouTube's next
+     *  rows, or what it suggests next to the last ones shown. */
+    fun feedMore() {
+        val shown = (recs as? Load.Done)?.v ?: return
+        if (!feedMode || feedLoadingMore || feedEnd || shown.isEmpty()) return
+        feedLoadingMore = true
+        val gen = recsGen
+        scope.launch {
+            try {
+                val v = JSONObject()
+                    .put("token", feedNext)
+                    .put("seeds", JSONArray().apply { shown.takeLast(3).forEach { put(it.id) } })
+                    .put("seen", JSONArray().apply { shown.takeLast(300).forEach { put(it.id) } })
+                val r = engine.request("feedMore", v, 45000)
+                if (gen != recsGen) return@launch
+                val now = (recs as? Load.Done)?.v ?: return@launch
+                val have = now.map { it.id }.toHashSet()
+                val add = Item.list(r.optJSONArray("items")).filter { it.id.isNotEmpty() && have.add(it.id) }
+                feedNext = r.optString("next")
+                if (add.isEmpty()) feedEnd = true else recs = Load.Done(now + add)
+            } catch (e: Throwable) {
+                // nothing came: the next scroll asks again
+            } finally {
+                if (gen == recsGen) feedLoadingMore = false
+            }
         }
     }
 

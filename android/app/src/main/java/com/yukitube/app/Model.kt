@@ -14,6 +14,8 @@ data class Item(
     val upNext: Boolean = false,
 ) {
     val thumb: String get() = if (id.isEmpty()) "" else "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+    /** 480 wide, for the feed's big cards (4:3 with bands: cropped to 16:9). */
+    val thumbBig: String get() = if (id.isEmpty()) "" else "https://i.ytimg.com/vi/$id/hqdefault.jpg"
 
     companion object {
         fun from(o: JSONObject?): Item? {
