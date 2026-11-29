@@ -5,9 +5,16 @@
 ; written to; App\installed tells YukiTube.exe so.
 ;
 ; Built by bin/dist:
-;   makensis -DVERSION=<version> -DSRC=<YukiTube folder> -DOUTFILE=<exe> windows/installer.nsi
+;   makensis -DVERSION=<version> -DSRC=<YukiTube folder> -DOUTFILE=<exe> [-DSIGN=bin/sign-windows] windows/installer.nsi
 
 Unicode true
+
+; Authenticode: a program that signs a file in place. The uninstaller is
+; signed as it is written, the installer once it is finished (NSIS 3.08+).
+!ifdef SIGN
+  !uninstfinalize '"${SIGN}" "%1"' = 0
+  !finalize '"${SIGN}" "%1"' = 0
+!endif
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
@@ -26,6 +33,7 @@ VIAddVersionKey /LANG=1033 "ProductName" "YukiTube"
 VIAddVersionKey /LANG=1033 "FileDescription" "YukiTube ${VERSION} Setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "CompanyName" "eudunitrwe"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT License, eudunitrwe"
 
 !define MUI_ICON "${SRC}\App\Remote\app\assets\yukitube.ico"

@@ -19,5 +19,9 @@ version=$(sed -n 's/^pkgver=//p' "$root/pkgbuild/PKGBUILD")
 mkdir -p "$root/dist"
 out=$root/dist/yukitube-$version-android.apk
 cp "$here/app/build/outputs/apk/release/app-release.apk" "$out"
-"$JAVA_HOME/bin/java" -jar "$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)lib/apksigner.jar" verify "$out"
+apksigner=("$JAVA_HOME/bin/java" -jar "$(ls -d "$ANDROID_HOME"/build-tools/*/ | tail -1)lib/apksigner.jar")
+"${apksigner[@]}" verify "$out"
+# The key's fingerprint: the one to register for Android developer
+# verification (see SIGNING.md). It must stay the same from release to release.
+"${apksigner[@]}" verify --print-certs "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: /Signing key SHA-256: /p'
 echo "Built: $out"

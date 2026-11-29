@@ -1,0 +1,29 @@
+#!/bin/bash
+# Signs a Windows program (.exe) in place with an Authenticode certificate,
+# so Windows shows "Verified publisher: <your name>" instead of "Unknown
+# publisher". bin/dist calls it for YukiTube.exe, the installer and its
+# Uninstall.exe; it can also be run by hand: bin/sign-windows file.exe
+#
+# Uses jsign (https://ebourg.github.io/jsign/, runs on Linux): `jsign` on the
+# PATH, or JSIGN_JAR=/path/to/jsign.jar. The certificate and its password stay
+# out of the repo, in ~/.config/yukitube/sign-windows.conf (or the file
+# YUKITUBE_SIGN_CONF names), a bash file that sets JSIGN_ARGS. See SIGNING.md.
+set -euo pipefail
+[[ $# -eq 1 && -f $1 ]] || { echo "usage: $0 file.exe" >&2; exit 2; }
+conf=${YUKITUBE_SIGN_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/yukitube/sign-windows.conf}
+[[ -f $conf ]] || { echo "no signing settings: $conf (see SIGNING.md)" >&2; exit 1; }
+JSIGN_ARGS=()
+TSA_URL=http://timestamp.digicert.com
+# shellcheck source=/dev/null
+source "$conf"
+[[ ${#JSIGN_ARGS[@]} -gt 0 ]] || { echo "$conf sets no JSIGN_ARGS" >&2; exit 1; }
+if [[ -n ${JSIGN_JAR:-} ]]; then
+  jsign=(java -jar "$JSIGN_JAR")
+else
+  jsign=(jsign)
+fi
+# --replace: signing again (a rebuilt file) replaces the old signature. The
+# timestamp keeps the signature valid after the certificate expires.
+"${jsign[@]}" "${JSIGN_ARGS[@]}" --alg SHA-256 --tsaurl "$TSA_URL" --replace \
+  --name YukiTube --url https://github.com/eudunitrwe/yukitube "$1" >/dev/null
+echo "    signed: $(basename "$1")"

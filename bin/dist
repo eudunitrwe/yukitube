@@ -15,7 +15,11 @@
 # Each carries the verified add-ons, so installing needs no download. Only
 # what YukiTube uses is kept, to keep the downloads small.
 # Needs: uv, mise (for Go), bwrap, git, zip, bsdtar, curl, binutils, makensis
-# (NSIS 3; MAKENSIS can point to it).
+# (NSIS 3.08+; MAKENSIS can point to it).
+#
+# Signing (see SIGNING.md): the Windows programs are signed with bin/sign-windows
+# when its settings exist (YUKITUBE_REQUIRE_SIGNED=1 makes a missing one an
+# error), and the SHA256SUMS gets a GPG signature when YUKITUBE_GPG_KEY is set.
 set -euo pipefail
 
 # Firefox for Windows, 64-bit, Romanian. To update, take the line for
@@ -39,6 +43,17 @@ mkdir -p "$cache"
 work=$(mktemp -d -p "$cache" build.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$cache" "$dist"
+
+sign_conf=${YUKITUBE_SIGN_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/yukitube/sign-windows.conf}
+if [[ -f $sign_conf ]]; then
+  sign_win=$root/bin/sign-windows
+elif [[ ${YUKITUBE_REQUIRE_SIGNED:-} == 1 ]]; then
+  echo "No Windows signing settings ($sign_conf); see SIGNING.md" >&2
+  exit 1
+else
+  sign_win=
+  echo "warning: the Windows programs will not be signed (no $sign_conf); see SIGNING.md" >&2
+fi
 
 fetch() { # url sha256 file
   if [[ ! -f $3 ]] || ! echo "$2  $3" | sha256sum --quiet -c - 2>/dev/null; then
@@ -187,6 +202,8 @@ cp -r "$root/portable/launcher" "$work/launcher"
   mise exec "$GO" -- go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico "$root/windows/yukitube.ico" -o rsrc_windows_amd64.syso
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 mise exec "$GO" -- go build -trimpath -ldflags "-s -w -H=windowsgui" -o "$win/YukiTube.exe" .
 )
+# Signed before it goes into the zip and the installer.
+[[ -z $sign_win ]] || "$sign_win" "$win/YukiTube.exe"
 
 crlf "$root/windows/shortcuts.ps1" "$win/App/shortcuts.ps1"
 cmd() { # file comment arguments
@@ -210,12 +227,24 @@ cp "$root/pkgbuild/yukitube-$version-1-any.pkg.tar.zst" "$pkg"
 (cd "$work" && zip -qr -9 "$zip" YukiTube)
 echo "==> windows: installer"
 mkdir -p "$work/tmp"
-TMPDIR=$work/tmp "${MAKENSIS:-makensis}" -V2 -DVERSION="$version" -DSRC="$win" -DOUTFILE="$exe" "$root/windows/installer.nsi"
+# With SIGN, makensis signs the Uninstall.exe it writes and the finished installer.
+TMPDIR=$work/tmp "${MAKENSIS:-makensis}" -V2 -DVERSION="$version" -DSRC="$win" -DOUTFILE="$exe" \
+  ${sign_win:+-DSIGN="$sign_win"} "$root/windows/installer.nsi"
 echo "==> android"
 apk=$dist/yukitube-$version-android.apk
 "$root/android/make-apk"
 (cd "$dist" && sha256sum "$(basename "$txz")" "$(basename "$pkg")" "$(basename "$zip")" "$(basename "$exe")" \
   "$(basename "$apk")" >"yukitube-$version-SHA256SUMS")
+# A detached signature of the checksums: whoever has the public key can check
+# that every file comes from you (gpg --verify yukitube-<version>-SHA256SUMS.asc).
+sums_sig=
+if [[ -n ${YUKITUBE_GPG_KEY:-} ]]; then
+  sums_sig=$dist/yukitube-$version-SHA256SUMS.asc
+  rm -f "$sums_sig"
+  gpg --batch --yes --local-user "$YUKITUBE_GPG_KEY" --armor --detach-sign \
+    --output "$sums_sig" "$dist/yukitube-$version-SHA256SUMS"
+fi
 
 echo "Built:"
-ls -lh "$txz" "$pkg" "$zip" "$exe" "$apk"
+ls -lh "$txz" "$pkg" "$zip" "$exe" "$apk" ${sums_sig:+"$sums_sig"}
+[[ -n $sign_win ]] || echo "Note: the Windows files are NOT signed (SmartScreen will warn)."
