@@ -1647,9 +1647,10 @@ class SettingsDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(QLabel(T("settings_language")))
         self.lang = QComboBox()
+        self.lang.addItem(T("lang_system"), "system")
         for code, name in LANGS.items():
             self.lang.addItem(name, code)
-        self.lang.setCurrentIndex(list(LANGS).index(i18n.LANG))
+        self.lang.setCurrentIndex(max(0, self.lang.findData(i18n.CHOICE)))
         self.lang.currentIndexChanged.connect(self._lang)
         row.addWidget(self.lang, 1)
         lay.addLayout(row)
@@ -1685,7 +1686,7 @@ class SettingsDialog(QDialog):
         self.auto_update.toggled.connect(win.updater.set_auto_check)
         lay.addWidget(self.auto_update)
         row = QHBoxLayout()
-        ver = QLabel(T("settings_version", app=APP_NAME, v=VERSION))
+        ver = QLabel(T("settings_version", app=APP_NAME, v=VERSION) + "\n" + T("credit"))
         ver.setObjectName("hint")
         row.addWidget(ver, 1)
         self.check = QPushButton(T("settings_check_now"))
@@ -1850,7 +1851,7 @@ class Player(QWidget):
         self.setWindowIcon(logo_icon())
         self.settings = remote_settings()
         set_skin(str(self.settings.value("skin", "retrowave")))
-        set_lang(str(self.settings.value("lang", "en")))  # English unless chosen
+        set_lang(str(self.settings.value("lang", "system")))  # the system's unless chosen
         self.setStyleSheet(stylesheet())
         self.opacity = float(self.settings.value("opacity", 0.55))
         self.anim_on = self.settings.value("anim", "true") in (True, "true")
@@ -2815,10 +2816,10 @@ class Player(QWidget):
         sm = m.addMenu(T("skin"))
         self._add_skin_actions(sm)
         lm = m.addMenu("Language / Limba / Язык")
-        for code, name in LANGS.items():
+        for code, name in [("system", T("lang_system"))] + list(LANGS.items()):
             act = lm.addAction(name)
             act.setCheckable(True)
-            act.setChecked(code == i18n.LANG)
+            act.setChecked(code == i18n.CHOICE)
             act.triggered.connect(lambda _=False, c=code: self.set_language(c))
         a = m.addAction(T("code_anim" if SKIN == "arch_d" else "grid_anim"))
         a.setCheckable(True)

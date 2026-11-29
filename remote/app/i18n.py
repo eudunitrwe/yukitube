@@ -1,10 +1,12 @@
-"""The remote's interface languages: English (the default), Romanian, Russian.
+"""The remote's interface languages: English, Romanian, Russian, or the
+system's (the default, as on Android; English when the system speaks another).
 
 T("key", name=value) gives the current language's text; set_lang() switches.
 """
 
 LANGS = {"en": "English", "ro": "Română", "ru": "Русский"}
 LANG = "en"
+CHOICE = "system"  # what was picked: "system" or one of LANGS
 
 STRINGS = {
     # header and buttons
@@ -321,6 +323,11 @@ STRINGS = {
                       "ro": "Feed YouTube — click ca să revii doar la muzică",
                       "ru": "Лента YouTube — щелчок: снова только музыка"},
 
+    "lang_system": {"en": "System", "ro": "Sistem", "ru": "Системный"},
+    "credit": {"en": "Made by eudunitrwe with the help of Claude Code",
+               "ro": "Făcut de eudunitrwe cu ajutorul Claude Code",
+               "ru": "Сделано eudunitrwe с помощью Claude Code"},
+
     # video quality
     "q_tip": {"en": "Video quality", "ro": "Calitatea video", "ru": "Качество видео"},
     "q_auto": {"en": "Auto", "ro": "Auto", "ru": "Авто"},
@@ -329,9 +336,23 @@ STRINGS = {
 }
 
 
+def system_lang():
+    try:
+        from PySide6.QtCore import QLocale
+        for name in QLocale.system().uiLanguages() or [QLocale.system().name()]:
+            code = name.replace("_", "-").split("-")[0].lower()
+            if code in LANGS:
+                return code
+    except Exception:
+        pass
+    return "en"
+
+
 def set_lang(code):
-    global LANG
-    LANG = code if code in LANGS else "en"
+    """code: one of LANGS, or "system" for the system's language."""
+    global LANG, CHOICE
+    CHOICE = code if code in LANGS else "system"
+    LANG = code if code in LANGS else system_lang()
 
 
 def T(key, **kw):
