@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -3241,9 +3241,16 @@ class Player(QWidget):
         if d and d.get("id"):
             self.open_url(f"https://www.youtube.com/watch?v={d['id']}")
 
+    def _feed_video(self):
+        """In the YouTube feed mode a video opened is watched, not only
+        heard: video mode turns on."""
+        if self.feed_mode and not self.tv_on:
+            self.btn_tv.setChecked(True)  # -> toggle_tv
+
     def play_result(self, d):
         if not d or not d.get("id"):
             return
+        self._feed_video()
         if self.cur_key and self.cmd("open", {"id": d["id"]}):
             self.title.set_text(d.get("title", ""))
             self.mini_title.set_text(d.get("title", ""))
@@ -3694,6 +3701,7 @@ class Player(QWidget):
             self.load_recs()
 
     def play_rec(self, d):
+        self._feed_video()
         if self.cur_key and self.cmd("open", {"id": d["id"]}):
             self.title.set_text(d.get("title", ""))
             self.mini_title.set_text(d.get("title", ""))

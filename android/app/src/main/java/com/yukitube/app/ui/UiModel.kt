@@ -68,6 +68,11 @@ class UiModel(private val engine: Engine) {
         loadRecs()
     }
 
+    /** In the YouTube feed mode a video opened is watched, not only heard. */
+    fun feedVideo() {
+        if (feedMode) videoMode = true
+    }
+
     fun chooseQuality(q: String) {
         quality = q
         Prefs.quality = q

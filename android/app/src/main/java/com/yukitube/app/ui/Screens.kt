@@ -645,7 +645,7 @@ private fun Panel(ui: UiModel, engine: Engine, current: String, loggedIn: Boolea
                 }
             },
             load = ui.recs, onRetry = { ui.loadRecs() }, current = current,
-        ) { _, it -> engine.play(it) }
+        ) { _, it -> ui.feedVideo(); engine.play(it) }
         Tab.SEARCH -> SearchPanel(ui, engine, current)
         Tab.LISTS -> ListsPanel(ui, engine, current, loggedIn)
         Tab.QUEUE -> QueuePanel(ui, engine, current)
@@ -773,6 +773,7 @@ private fun SearchPanel(ui: UiModel, engine: Engine, current: String) {
         if (ui.results !is Load.Idle) {
             ItemList({ SectionHeader(stringResource(R.string.results)) }, ui.results, { ui.search(ui.query) }, current) { _, it ->
                 kb?.hide()
+                ui.feedVideo()
                 engine.play(it)
             }
         }
