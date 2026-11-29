@@ -73,4 +73,7 @@
     <string name="save_added">Saved to %1$s</string>
     <string name="save_removed">Removed from %1$s</string>
     <string name="save_failed">Could not save: %1$s</string>
+    <string name="feed_all">ALL</string>
+    <string name="feed_shorts">SHORTS</string>
+    <string name="feed_live">LIVE</string>
 </resources>

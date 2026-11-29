@@ -45,6 +45,8 @@ class UiModel(private val engine: Engine) {
     var quality by mutableStateOf(Prefs.quality)
     /** In the feed mode the player takes no room until a video is opened. */
     var feedCtl by mutableStateOf(false)
+    /** The feed's chips: "" all of it, "shorts" or "live". */
+    var feedKind by mutableStateOf(Prefs.feedKind.takeIf { it == "shorts" || it == "live" } ?: "")
     val playerShown: Boolean get() = !feedMode || feedCtl
 
     var recs by mutableStateOf<Load<List<Item>>>(Load.Idle)
@@ -134,6 +136,7 @@ class UiModel(private val engine: Engine) {
         if (recs is Load.Loading) return
         recs = Load.Loading
         val feed = feedMode
+        val kind = feedKind
         val gen = ++recsGen
         feedLoadingMore = false
         feedEnd = false
@@ -144,7 +147,8 @@ class UiModel(private val engine: Engine) {
                 val seeds = JSONArray().apply { Prefs.recent().take(6).forEach { put(it.id) } }
                 if (feed) {
                     // YouTube's home feed (all of it, not only music).
-                    val r = engine.request("feed", JSONObject().put("seeds", seeds), 45000)
+                    val r = engine.request("feed", JSONObject().put("seeds", seeds).put("kind", kind)
+                        .put("terms", feedTerms()), 45000)
                     val items = Item.list(r.optJSONArray("items"))
                     next = r.optString("next")
                     if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
@@ -178,6 +182,8 @@ class UiModel(private val engine: Engine) {
                     .put("token", feedNext)
                     .put("seeds", JSONArray().apply { shown.takeLast(3).forEach { put(it.id) } })
                     .put("seen", JSONArray().apply { shown.takeLast(300).forEach { put(it.id) } })
+                    .put("kind", feedKind)
+                    .put("terms", feedTerms())
                 val r = engine.request("feedMore", v, 45000)
                 if (gen != recsGen) return@launch
                 val now = (recs as? Load.Done)?.v ?: return@launch
@@ -191,6 +197,23 @@ class UiModel(private val engine: Engine) {
                 if (gen == recsGen) feedLoadingMore = false
             }
         }
+    }
+
+    /** The feed's chips: all of it, its Shorts, or what is live now. */
+    fun chooseFeedKind(kind: String) {
+        if (kind != feedKind) {
+            feedKind = kind
+            Prefs.feedKind = kind
+        }
+        recs = Load.Idle
+        loadRecs()
+    }
+
+    /** What Shorts and Live are searched for: the channels (or, without
+     *  one, the titles) played lately. */
+    private fun feedTerms() = JSONArray().apply {
+        Prefs.recent().take(10).map { it.channel.ifEmpty { it.title }.trim() }
+            .filter { it.isNotEmpty() }.distinct().take(6).forEach { put(it) }
     }
 
     fun search(q: String) {

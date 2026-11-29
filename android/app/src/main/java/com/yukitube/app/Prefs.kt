@@ -23,6 +23,11 @@ object Prefs {
         get() = sp.getBoolean("feed_mode", false)
         set(v) = sp.edit().putBoolean("feed_mode", v).apply()
 
+    /** What the feed shows: "" all of it, "shorts" or "live". */
+    var feedKind: String
+        get() = sp.getString("feed_kind", "") ?: ""
+        set(v) = sp.edit().putString("feed_kind", v).apply()
+
     /** The video quality picked in video mode ("auto", "hd720"…). */
     var quality: String
         get() = sp.getString("quality", "auto") ?: "auto"

@@ -794,6 +794,16 @@ private fun FeedPanel(ui: UiModel, engine: Engine, current: String) {
     val skin = LocalSkin.current
     Column(Modifier.fillMaxSize()) {
         SectionHeader(stringResource(R.string.youtube_for_you)) { ui.recs = Load.Idle; ui.loadRecs() }
+        // all of the feed, its Shorts, or what is live now
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for ((kind, name) in listOf("" to R.string.feed_all, "shorts" to R.string.feed_shorts,
+                "live" to R.string.feed_live)) {
+                Chip(stringResource(name), ui.feedKind == kind) { ui.chooseFeedKind(kind) }
+            }
+        }
         when (val load = ui.recs) {
             is Load.Idle, is Load.Loading -> Centered { CircularProgressIndicator(color = skin.accent) }
             is Load.Failed -> Centered { ErrorText(load.msg) { ui.loadRecs() } }
