@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -1892,6 +1892,9 @@ class Player(QWidget):
         self.recs_on = self.settings.value("recs", "true") in (True, "true")
         # the logo's switch: music only, or all of YouTube (the home feed)
         self.feed_mode = self.settings.value("recs/feed", "false") in (True, "true")
+        # In the feed mode the player's controls take no room until a video
+        # is opened.
+        self.feed_ctl = False
         self.recs_req = 0
         self.recs_key = None       # "google" or "local": where the shown ones came from
         self.recs_loaded_at = 0.0
@@ -2402,7 +2405,8 @@ class Player(QWidget):
         bottom = r.top() + ph + 4
 
         # sun
-        sr = min(70.0, ph * 0.42)
+        # (no sun behind the header alone: feed mode with the controls hidden)
+        sr = min(70.0, ph * 0.42) if ph >= 80 else 0.0
         cx = r.right() - 92
         sun = QRectF(cx - sr, horizon - sr * 1.15, sr * 2, sr * 2)
         sg = QLinearGradient(0, sun.top(), 0, horizon)
@@ -2632,13 +2636,14 @@ class Player(QWidget):
 
         # the LCD: the song (or the one-line title in compact mode)
         lcd_w = self.info_w if self.info_w.isVisible() else self.mini_title
-        lcd = QRectF(lcd_w.geometry()).adjusted(-6, -4, 6, 4)
-        draw_inset(p, lcd)
-        p.setPen(QPen(QColor(0, 255, 0, 14), 1))  # faint LCD lines
-        y = lcd.top() + 2
-        while y < lcd.bottom() - 1:
-            p.drawLine(QPointF(lcd.left() + 1, y), QPointF(lcd.right() - 1, y))
-            y += 3
+        if lcd_w.isVisible():
+            lcd = QRectF(lcd_w.geometry()).adjusted(-6, -4, 6, 4)
+            draw_inset(p, lcd)
+            p.setPen(QPen(QColor(0, 255, 0, 14), 1))  # faint LCD lines
+            y = lcd.top() + 2
+            while y < lcd.bottom() - 1:
+                p.drawLine(QPointF(lcd.left() + 1, y), QPointF(lcd.right() - 1, y))
+                y += 3
 
         # the recommendations and the results get a display of their own
         if self.recs.isVisible():
@@ -2669,8 +2674,10 @@ class Player(QWidget):
         self.update()
 
     def _measure(self):
-        # height of the "player" part (everything above the search panel)
-        g = self.ctl_w.geometry()
+        # height of the "player" part (everything above the search panel):
+        # down to the controls, or what is shown above them when they are hidden
+        w = next((w for w in (self.ctl_w, self.video, self.logo) if w.isVisible()), self.logo)
+        g = w.geometry()
         self.player_h = g.bottom() + 8 - self.PANEL_MARGIN
 
     def _anim(self):
@@ -2719,9 +2726,15 @@ class Player(QWidget):
         self.settings.setValue("mini", self.mini)
         self._apply_mini()
 
+    def _controls_on(self):
+        return not self.feed_mode or self.feed_ctl
+
     def _apply_mini(self):
-        self.info_w.setVisible(not self.mini)
-        self.mini_title.setVisible(self.mini)
+        ctl = self._controls_on()
+        self.info_w.setVisible(ctl and not self.mini)
+        self.mini_title.setVisible(ctl and self.mini)
+        self.seek_w.setVisible(ctl)
+        self.ctl_w.setVisible(ctl)
         self.btn_mini.set_icon("expand" if self.mini else "collapse")
         self.btn_mini.setToolTip(T("full") if self.mini else T("compact"))
         for w in (self.t_cur, self.t_dur):
@@ -3244,7 +3257,12 @@ class Player(QWidget):
     def _feed_video(self):
         """In the YouTube feed mode a video opened is watched, not only
         heard: video mode turns on."""
-        if self.feed_mode and not self.tv_on:
+        if not self.feed_mode:
+            return
+        if not self.feed_ctl:
+            self.feed_ctl = True
+            self._apply_mini()
+        if not self.tv_on:
             self.btn_tv.setChecked(True)  # -> toggle_tv
 
     def play_result(self, d):
@@ -3689,10 +3707,15 @@ class Player(QWidget):
         self.recs.items = []
         self.recs.source.setText("")
         self.recs_key = None  # loaded below, not twice
+        # what plays on keeps its controls; otherwise they come with a video
+        self.feed_ctl = bool(self.cur_state) and not self.cur_state.get("paused", True)
         if not self.recs_on:
-            self.set_recs_on(True)
+            self.recs_on = True
+            self.settings.setValue("recs", True)
         if self.mini:
-            self.toggle_mini()
+            self.mini = False
+            self.settings.setValue("mini", False)
+        self._apply_mini()
         if self.recs.isVisible():
             self.load_recs()
 

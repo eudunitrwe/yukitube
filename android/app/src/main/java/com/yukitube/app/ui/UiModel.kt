@@ -37,6 +37,9 @@ class UiModel(private val engine: Engine) {
     /** The logo's switch: music only, or all of YouTube (the home feed). */
     var feedMode by mutableStateOf(Prefs.feedMode)
     var quality by mutableStateOf(Prefs.quality)
+    /** In the feed mode the player takes no room until a video is opened. */
+    var feedCtl by mutableStateOf(false)
+    val playerShown: Boolean get() = !feedMode || feedCtl
 
     var recs by mutableStateOf<Load<List<Item>>>(Load.Idle)
     var query by mutableStateOf("")
@@ -63,6 +66,8 @@ class UiModel(private val engine: Engine) {
     fun toggleFeed() {
         feedMode = !feedMode
         Prefs.feedMode = feedMode
+        // what plays on keeps its player; otherwise it comes with a video
+        feedCtl = !engine.state.value.paused
         tab = Tab.HOME
         recs = Load.Idle
         loadRecs()
@@ -70,7 +75,7 @@ class UiModel(private val engine: Engine) {
 
     /** In the YouTube feed mode a video opened is watched, not only heard. */
     fun feedVideo() {
-        if (feedMode) videoMode = true
+        if (feedMode) { videoMode = true; feedCtl = true }
     }
 
     fun chooseQuality(q: String) {

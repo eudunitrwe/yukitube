@@ -140,7 +140,11 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
     val signingIn by engine.signingIn.collectAsState()
     // The video box: the page shows through this hole in the background.
     var hole by remember { mutableStateOf(Rect.Zero) }
-    val showHole = ui.videoMode && state.id.isNotEmpty() && !signingIn && !ui.fullScreen
+    val showHole = ui.videoMode && state.id.isNotEmpty() && !signingIn && !ui.fullScreen && ui.playerShown
+    // With the player hidden (feed mode, no video opened) the page hides too.
+    LaunchedEffect(ui.playerShown, signingIn, ui.fullScreen) {
+        if (!ui.playerShown && !signingIn && !ui.fullScreen) placeWeb(Rect.Zero.hidden())
+    }
 
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val keyboard = WindowInsets.isImeVisible
@@ -188,7 +192,7 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val half = maxWidth * 0.48f
                 val wide = maxWidth > maxHeight && maxWidth > 600.dp
-                if (wide) {
+                if (wide && ui.playerShown) {
                     Row(Modifier.fillMaxSize()) {
                         Column(Modifier.width(half).fillMaxSize().padding(horizontal = 12.dp)) {
                             PlayerCard(ui, engine, state, ready, placeWeb) { hole = it }
@@ -199,7 +203,9 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
                     Column(Modifier.fillMaxSize()) {
                         // With the keyboard up the big player leaves no room for
                         // the search box: a small one instead.
-                        if (keyboard) {
+                        if (!ui.playerShown) {
+                            // feed mode, no video opened yet: only the feed
+                        } else if (keyboard) {
                             MiniPlayer(ui, engine, state, placeWeb) { hole = it }
                         } else {
                             Column(Modifier.padding(horizontal = 12.dp)) {
