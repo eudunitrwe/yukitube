@@ -17,6 +17,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -47,6 +49,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
@@ -67,6 +72,9 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -173,6 +181,16 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
             else -> qualityFor(if (ui.fullScreen || holeW <= 0) screenW else holeW)
         }
         engine.cmd("quality", q)
+    }
+
+    SaveDialog(ui)
+    val ctx = LocalContext.current
+    ui.note?.let { n ->
+        val text = if (n.arg.isEmpty()) stringResource(n.res) else stringResource(n.res, n.arg)
+        LaunchedEffect(n) {
+            android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_SHORT).show()
+            ui.note = null
+        }
     }
 
     if (ui.fullScreen && !signingIn) {
@@ -446,7 +464,7 @@ private fun PlayerCard(
     }
 
     SeekBar(engine, state)
-    Controls(engine, state)
+    Controls(ui, engine, state)
 }
 
 /** The position and the seek bar: they move on twice a second while playing,
@@ -484,7 +502,7 @@ private fun SeekBar(engine: Engine, state: PlayerState) {
 }
 
 @Composable
-private fun Controls(engine: Engine, state: PlayerState) {
+private fun Controls(ui: UiModel, engine: Engine, state: PlayerState) {
     val skin = LocalSkin.current
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -514,7 +532,86 @@ private fun Controls(engine: Engine, state: PlayerState) {
         } else {
             SpeedChip(state) { engine.cmd("rate", it) }
         }
+        if (state.id.isNotEmpty() && state.loggedIn != false) {
+            val saved = state.id in ui.savedIds
+            CtrlIcon(if (saved) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd,
+                stringResource(R.string.save), saved) { ui.openSave(state.id) }
+        }
     }
+}
+
+/** The save menu: the account's playlists, ticked where the video is; a
+ *  tap adds it or takes it out; or a new private playlist with it. */
+@Composable
+private fun SaveDialog(ui: UiModel) {
+    val load = ui.saveMenu ?: return
+    val skin = LocalSkin.current
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { ui.saveMenu = null },
+        containerColor = skin.card,
+        title = { Text(stringResource(R.string.save), color = skin.text, fontSize = 18.sp) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                when (load) {
+                    is Load.Idle, is Load.Loading -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = skin.accent)
+                    }
+                    is Load.Failed -> Text(
+                        if (load.msg == "signed out") stringResource(R.string.save_signin)
+                        else stringResource(R.string.save_failed, load.msg),
+                        color = skin.muted, fontSize = 14.sp,
+                    )
+                    is Load.Done -> {
+                        if (load.v.isEmpty()) Text(stringResource(R.string.save_none), color = skin.muted, fontSize = 14.sp)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                            itemsIndexed(load.v, key = { _, o -> o.list }) { _, o ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                        .clickable { ui.saveTo(o, !o.has) }.padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(o.has, { ui.saveTo(o, it) }, colors = CheckboxDefaults.colors(
+                                        checkedColor = skin.accent, uncheckedColor = skin.muted, checkmarkColor = skin.onAccent))
+                                    Text(o.title, color = skin.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (load is Load.Done) {
+                    Spacer(Modifier.height(8.dp))
+                    if (naming) {
+                        OutlinedTextField(
+                            value = name, onValueChange = { name = it.take(150) }, singleLine = true,
+                            placeholder = { Text(stringResource(R.string.save_new_hint)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { naming = true }
+                                .padding(vertical = 10.dp, horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = skin.accent)
+                            Spacer(Modifier.width(12.dp))
+                            Text(stringResource(R.string.save_new), color = skin.accent, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (naming) {
+                TextButton(onClick = { ui.saveNew(name) }, enabled = name.isNotBlank()) {
+                    Text(stringResource(R.string.save_create), color = skin.accent)
+                }
+            } else {
+                TextButton(onClick = { ui.saveMenu = null }) { Text(stringResource(R.string.save_done), color = skin.accent) }
+            }
+        },
+    )
 }
 
 /** The page out of sight, behind the cover art: so small that YouTube picks
@@ -714,13 +811,19 @@ private fun FeedPanel(ui: UiModel, engine: Engine, current: String) {
                     }
                 }
                 LaunchedEffect(nearEnd, load.v.size) { if (nearEnd) ui.feedMore() }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                // compact rows: about four and a half in sight; the
+                // thumbnail never wider than ~45% of the row
+                val gap = 10.dp
+                val rowH = ((maxHeight - 4.dp) / 4.5f - gap)
+                    .coerceIn(56.dp, ((maxWidth - 24.dp) * 0.45f) * 9f / 16f)
                 LazyColumn(
                     Modifier.fillMaxSize(), state = list,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     itemsIndexed(load.v, key = { i, it -> "$i-${it.id}" }) { _, it ->
-                        FeedCard(it, playing = it.id.isNotEmpty() && it.id == current) { ui.feedVideo(); engine.play(it) }
+                        FeedCard(it, rowH, playing = it.id.isNotEmpty() && it.id == current) { ui.feedVideo(); engine.play(it) }
                     }
                     item(key = "more") {
                         Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
@@ -735,36 +838,41 @@ private fun FeedPanel(ui: UiModel, engine: Engine, current: String) {
                         }
                     }
                 }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun FeedCard(it: Item, playing: Boolean, onClick: () -> Unit) {
+private fun FeedCard(it: Item, rowH: androidx.compose.ui.unit.Dp, playing: Boolean, onClick: () -> Unit) {
     val skin = LocalSkin.current
     val shape = RoundedCornerShape(skin.radius)
-    Column(Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)) {
+    Row(Modifier.fillMaxWidth().height(rowH).clip(shape).clickable(onClick = onClick)) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(skin.card)
+            Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(shape).background(skin.card)
                 .then(if (playing) Modifier.border(2.dp, skin.accent, shape) else Modifier),
         ) {
             AsyncImage(it.thumbBig, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (it.duration.isNotEmpty()) {
                 Text(
-                    it.duration, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    it.duration, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                        .background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(it.title, color = if (playing) skin.accent else skin.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
-        val sub = listOf(it.channel, it.views).filter { s -> s.isNotEmpty() }.joinToString(" · ")
-        if (sub.isNotEmpty()) {
-            Text(sub, color = skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).padding(top = 2.dp)) {
+            Text(it.title, color = if (playing) skin.accent else skin.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp, maxLines = if (rowH >= 90.dp) 3 else 2, overflow = TextOverflow.Ellipsis)
+            if (it.channel.isNotEmpty()) {
+                Text(it.channel, color = skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+            if (it.views.isNotEmpty() && rowH >= 76.dp) {
+                Text(it.views, color = skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

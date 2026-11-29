@@ -62,4 +62,14 @@
     <string name="logo_to_music">Feed YouTube — atinge ca să revii la muzică</string>
     <string name="quality">Calitatea video</string>
     <string name="quality_auto">Auto</string>
+    <string name="save">Salvează într-un playlist</string>
+    <string name="save_new">Playlist nou…</string>
+    <string name="save_new_hint">Nume (playlist privat)</string>
+    <string name="save_create">Creează</string>
+    <string name="save_done">Gata</string>
+    <string name="save_none">Încă nu ai playlisturi</string>
+    <string name="save_signin">Conectează contul Google (👤) ca să salvezi în playlisturile tale.</string>
+    <string name="save_added">Salvat în %1$s</string>
+    <string name="save_removed">Scos din %1$s</string>
+    <string name="save_failed">Nu s-a putut salva: %1$s</string>
 </resources>

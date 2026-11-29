@@ -62,4 +62,14 @@
     <string name="logo_to_music">Лента YouTube — нажмите, чтобы вернуться к музыке</string>
     <string name="quality">Качество видео</string>
     <string name="quality_auto">Авто</string>
+    <string name="save">Сохранить в плейлист</string>
+    <string name="save_new">Новый плейлист…</string>
+    <string name="save_new_hint">Название (личный плейлист)</string>
+    <string name="save_create">Создать</string>
+    <string name="save_done">Готово</string>
+    <string name="save_none">Плейлистов пока нет</string>
+    <string name="save_signin">Войдите в Google (👤), чтобы сохранять в свои плейлисты.</string>
+    <string name="save_added">Сохранено в %1$s</string>
+    <string name="save_removed">Удалено из %1$s</string>
+    <string name="save_failed">Не удалось сохранить: %1$s</string>
 </resources>

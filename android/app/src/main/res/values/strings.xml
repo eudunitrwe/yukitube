@@ -63,4 +63,14 @@
     <string name="logo_to_music">YouTube feed — tap to go back to music only</string>
     <string name="quality">Video quality</string>
     <string name="quality_auto">Auto</string>
+    <string name="save">Save to a playlist</string>
+    <string name="save_new">New playlist…</string>
+    <string name="save_new_hint">Name (private playlist)</string>
+    <string name="save_create">Create</string>
+    <string name="save_done">Done</string>
+    <string name="save_none">No playlists yet</string>
+    <string name="save_signin">Sign in with Google (👤) to save to your playlists.</string>
+    <string name="save_added">Saved to %1$s</string>
+    <string name="save_removed">Removed from %1$s</string>
+    <string name="save_failed">Could not save: %1$s</string>
 </resources>

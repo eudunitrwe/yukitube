@@ -24,6 +24,12 @@ sealed interface Load<out T> {
 
 enum class Tab { HOME, SEARCH, LISTS, QUEUE, SETTINGS }
 
+/** One of the account's playlists in the save menu; has: the video is in it. */
+data class SaveOpt(val list: String, val title: String, val has: Boolean)
+
+/** A short message for the screen (shown as a toast): a string resource and its argument. */
+data class Note(val res: Int, val arg: String = "", val at: Long = System.nanoTime())
+
 data class QueueData(val items: List<Item>, val index: Int, val list: String)
 
 /** What the screen shows; it outlives the activity (the page plays on). */
@@ -54,6 +60,13 @@ class UiModel(private val engine: Engine) {
     var openedList by mutableStateOf<Item?>(null)
     var listItems by mutableStateOf<Load<List<Item>>>(Load.Idle)
     var queue by mutableStateOf<Load<QueueData>>(Load.Idle)
+
+    /** The save menu: null while closed; the playlists of the video saveFor. */
+    var saveMenu by mutableStateOf<Load<List<SaveOpt>>?>(null)
+    var saveFor = ""
+    /** Videos known (from the save menu) to be in one of the playlists. */
+    var savedIds by mutableStateOf(setOf<String>())
+    var note by mutableStateOf<Note?>(null)
 
     var update by mutableStateOf<Updater.Info?>(null)
     var updateMsg by mutableStateOf("")
@@ -224,6 +237,71 @@ class UiModel(private val engine: Engine) {
                 val items = Item.list(r.optJSONArray("items"))
                 if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
             } catch (e: Throwable) { Load.Failed(err(e)) }
+        }
+    }
+
+    fun openSave(id: String) {
+        if (id.isEmpty()) return
+        saveFor = id
+        saveMenu = Load.Loading
+        scope.launch {
+            val got: Load<List<SaveOpt>> = try {
+                val r = engine.request("saveLists", JSONObject().put("id", id), 30000)
+                val a = r.optJSONArray("items")
+                val items = (0 until (a?.length() ?: 0)).mapNotNull { i ->
+                    a!!.optJSONObject(i)?.let { o ->
+                        SaveOpt(o.optString("list"), o.optString("title").ifEmpty { o.optString("list") }, o.optBoolean("has"))
+                    }
+                }.filter { it.list.isNotEmpty() }
+                if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
+            } catch (e: Throwable) { Load.Failed(err(e)) }
+            if (saveMenu != null && saveFor == id) {
+                saveMenu = got
+                if (got is Load.Done) mark(id, got.v.any { it.has })
+            }
+        }
+    }
+
+    private fun mark(id: String, saved: Boolean) {
+        savedIds = if (saved) savedIds + id else savedIds - id
+    }
+
+    /** Adds the video to a playlist of the menu, or takes it out. */
+    fun saveTo(opt: SaveOpt, add: Boolean) {
+        val id = saveFor
+        val before = (saveMenu as? Load.Done)?.v
+        fun put(has: Boolean) {
+            val now = (saveMenu as? Load.Done)?.v ?: return
+            val v = now.map { if (it.list == opt.list) it.copy(has = has) else it }
+            saveMenu = Load.Done(v)
+            mark(id, v.any { it.has })
+        }
+        if (before != null) put(add)
+        scope.launch {
+            val e = try {
+                failed(engine.request("saveTo", JSONObject().put("id", id).put("list", opt.list).put("add", add)
+                    .put("title", opt.title), 30000))
+            } catch (t: Throwable) { err(t) }
+            note = if (e != null) {
+                if (saveFor == id) put(!add)
+                Note(com.yukitube.app.R.string.save_failed, e)
+            } else Note(if (add) com.yukitube.app.R.string.save_added else com.yukitube.app.R.string.save_removed, opt.title)
+        }
+    }
+
+    /** A new private playlist with the video in it. */
+    fun saveNew(title: String) {
+        val id = saveFor
+        val name = title.trim()
+        if (name.isEmpty() || id.isEmpty()) return
+        saveMenu = null
+        scope.launch {
+            val e = try {
+                failed(engine.request("saveTo", JSONObject().put("id", id).put("title", name), 30000))
+            } catch (t: Throwable) { err(t) }
+            if (e == null) mark(id, true)
+            note = if (e != null) Note(com.yukitube.app.R.string.save_failed, e)
+                   else Note(com.yukitube.app.R.string.save_added, name)
         }
     }
 
