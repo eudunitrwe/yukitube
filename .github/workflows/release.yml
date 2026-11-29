@@ -3,6 +3,8 @@
 #   1. pkgbuild/PKGBUILD's pkgver is X.Y.Z (the remote's VERSION too), and
 #      release-notes/vX.Y.Z.md has the release's text.
 #   2. git tag vX.Y.Z && git push origin vX.Y.Z
+#      or, without git: Actions → Release → Run workflow (on main) with the
+#      tag vX.Y.Z; a tag that does not exist yet is made on that commit.
 #
 # The Linux files, the Arch package, the Android app and the Windows files
 # are built side by side; the release is created only once all are there
@@ -22,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag to release again (e.g. v0.6.6)"
+        description: "The tag (e.g. v0.6.6); made on this branch's commit when it does not exist"
         required: true
 
 permissions:
@@ -42,7 +44,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - name: The tag's commit
+        run: |
+          # An existing tag is released as it is; a new one (run by hand) is
+          # made on the commit run on, once the checks below pass.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "$TAG"
+          fi
+          git log --oneline -1
       - id: v
         run: |
           version=$(sed -n 's/^pkgver=//p' pkgbuild/PKGBUILD)
@@ -58,6 +68,12 @@ jobs:
           if [[ ! -s release-notes/$TAG.md ]]; then
             echo "::error::No release-notes/$TAG.md"
             exit 1
+          fi
+      - name: Make the tag
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" HEAD
+            git push origin "refs/tags/$TAG"
           fi
 
   linux:
