@@ -23,9 +23,9 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QFo
                            QStandardItemModel)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
-                               QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QMenu, QMessageBox,
+                               QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QMenu, QMessageBox,
                                QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate,
-                               QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget)
 
 import icons
 import i18n
@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.9"
+VERSION = "0.6.10"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -2382,6 +2382,9 @@ class Player(QWidget):
         self.btn_like = IconButton("like", 24, 14, T("like"), checkable=True)
         self.btn_like.clicked.connect(lambda: self.cmd("like"))
         chips.addWidget(self.btn_like)
+        self.btn_save = IconButton("save", 24, 14, T("save_tip"))
+        self.btn_save.clicked.connect(self.save_menu)
+        chips.addWidget(self.btn_save)
         self.btn_speed = Chip("1.0×", T("speed_tip"))
         self.btn_speed.clicked.connect(self.speed_menu)
         chips.addWidget(self.btn_speed)
@@ -2678,7 +2681,7 @@ class Player(QWidget):
         """Puts every fixed text in the current language."""
         for w, key in ((self.btn_tab, "tab_chip_tip"), (self.btn_skin, "skin_tip"), (self.btn_search, "search_tip"),
                        (self.btn_menu, "menu"), (self.btn_minw, "minimize"), (self.btn_close, "close"),
-                       (self.btn_like, "like"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
+                       (self.btn_like, "like"), (self.btn_save, "save_tip"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
                        (self.btn_loop, "loop_tip"), (self.btn_prev, "prev_tip"),
                        (self.btn_rew, "rew_tip"), (self.btn_fwd, "fwd_tip"), (self.btn_next, "next_tip"),
                        (self.btn_stop, "stop_tip"), (self.btn_vol, "mute_tip"), (self.btn_play, "play_tip"),
@@ -3340,6 +3343,10 @@ class Player(QWidget):
             self.on_agent_lists(msg)
         elif t == "playlist_items":
             self.on_agent_list_items(msg)
+        elif t == "save_lists":
+            self.on_save_lists(msg)
+        elif t == "saved":
+            self.on_saved(msg)
         elif t == "hello":
             self.refresh_ui()
         elif t == "alive" and not tab["state"]:
@@ -4202,6 +4209,88 @@ class Player(QWidget):
             f"https://www.youtube.com/watch?v={d['id']}"))
         m.exec(pos)
 
+    # ------------------------------------------------- save to a playlist
+    def _save_say(self, text):
+        """A short message by the save button."""
+        b = self.btn_save
+        if b.isVisible():
+            QToolTip.showText(b.mapToGlobal(QPoint(0, b.height())), text, b, b.rect(), 3500)
+
+    def save_menu(self):
+        """The save button: the account's playlists, ticked where the video
+        is; a click adds it or takes it out."""
+        vid = self.cur_state.get("id")
+        if not vid:
+            return
+        if self._signed_in() is False:
+            self._save_say(T("save_signin"))
+            return
+        self.save_req = getattr(self, "save_req", 0) + 1
+        if self.cmd("saveLists", {"id": vid}, {"reqId": self.save_req}):
+            self._save_say(T("save_loading"))
+            req = self.save_req
+            QTimer.singleShot(20000, lambda: req == self.save_req and self._save_say(T("save_failed", err="timeout")))
+
+    def on_save_lists(self, msg):
+        if msg.get("reqId") != getattr(self, "save_req", 0):
+            return
+        self.save_req += 1  # answered: no timeout message
+        QToolTip.hideText()
+        err = msg.get("error") or ""
+        if err:
+            self._save_say(T("save_signin") if err == "signed out" else T("save_failed", err=err))
+            return
+        vid = msg.get("id") or ""
+        m = QMenu(self)
+        items = msg.get("items") or []
+        for d in items:
+            a = m.addAction(d.get("title") or d.get("list", ""))
+            a.setCheckable(True)
+            a.setChecked(bool(d.get("has")))
+            a.triggered.connect(lambda on, d=d: self._save_to(vid, d.get("list"), on, d.get("title", "")))
+        if not items:
+            a = m.addAction(T("save_none"))
+            a.setEnabled(False)
+        m.addSeparator()
+        m.addAction(T("save_new"), lambda: self._save_new(vid))
+        self._save_mark(vid, any(d.get("has") for d in items))
+        b = self.btn_save
+        h = m.sizeHint().height()
+        pos = b.mapToGlobal(QPoint(0, b.height() + 2))
+        scr = self.screen() or QGuiApplication.primaryScreen()
+        if scr and pos.y() + h > scr.availableGeometry().bottom():
+            pos = b.mapToGlobal(QPoint(0, -h - 2))
+        m.exec(pos)
+
+    def _save_to(self, vid, lst, add, name):
+        self.cmd("saveTo", {"id": vid, "list": lst, "add": bool(add), "title": name})
+
+    def _save_new(self, vid):
+        name, ok = QInputDialog.getText(self, T("save_new_title"), T("save_new_name"))
+        name = name.strip()
+        if ok and name:
+            self.cmd("saveTo", {"id": vid, "title": name})
+
+    def on_saved(self, msg):
+        err = msg.get("error") or ""
+        if err:
+            self._save_say(T("save_failed", err=err))
+            return
+        name = msg.get("title") or ""
+        self._save_say(T("save_added" if msg.get("add", True) else "save_removed", name=name or "playlist"))
+        if msg.get("add", True):
+            self._save_mark(msg.get("id") or "", True)
+
+    def _save_mark(self, vid, saved):
+        """The button shows a tick while the video playing is in a playlist
+        (as far as the last save menu knew)."""
+        self.save_mark = vid if saved else ""
+        self._save_icon()
+
+    def _save_icon(self):
+        on = bool(self.cur_state.get("id")) and getattr(self, "save_mark", "") == self.cur_state.get("id")
+        self.btn_save.set_icon("saved" if on else "save")
+
     # ---------------------------------------------------------- video mode
     def toggle_tv(self, on):
         """The video mode: the window grows and shows the video playing in
@@ -4756,7 +4845,7 @@ class Player(QWidget):
                 self.load_queue()
 
         for b in (self.btn_play, self.btn_prev, self.btn_next, self.btn_rew, self.btn_fwd, self.btn_loop,
-                  self.btn_stop, self.btn_vol, self.btn_like, self.btn_speed):
+                  self.btn_stop, self.btn_vol, self.btn_like, self.btn_save, self.btn_speed):
             b.setEnabled(connected and (has_video or b in (self.btn_vol, self.btn_next)))
         self.seek.setEnabled(has_video)
         self.btn_play.set_icon("play" if st.get("paused", True) else "pause")
@@ -4764,6 +4853,9 @@ class Player(QWidget):
         liked = st.get("liked")
         self.btn_like.setChecked(bool(liked))
         self.btn_like.setVisible(liked is not None or not connected)
+        self.btn_save.setVisible(self.btn_like.isVisibleTo(self.btn_like.parentWidget()) and
+                                 st.get("host", "www.youtube.com") == "www.youtube.com")
+        self._save_icon()
         rate = st.get("rate", 1) or 1
         self.btn_speed.setText(f"{rate:g}×")
         self.btn_speed.setChecked(abs(rate - 1) > 0.01)

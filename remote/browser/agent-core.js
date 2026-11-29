@@ -416,6 +416,11 @@ function createYukiAgent(send, sendFrame) {
   }
 
   async function browse(req) {
+    return api("browse", req);
+  }
+
+  // A call to YouTube's own API (youtubei/v1/<path>), as the page makes it.
+  async function api(path, req) {
     const headers = {
       "Content-Type": "application/json",
       "X-Youtube-Client-Name": String(cfg("INNERTUBE_CONTEXT_CLIENT_NAME") || 1),
@@ -426,7 +431,7 @@ function createYukiAgent(send, sendFrame) {
     const auth = await authHeader();
     if (auth) headers.Authorization = auth;
     const key = cfg("INNERTUBE_API_KEY");
-    const res = await fetch("/youtubei/v1/browse?prettyPrint=false" + (key ? "&key=" + encodeURIComponent(key) : ""), {
+    const res = await fetch("/youtubei/v1/" + path + "?prettyPrint=false" + (key ? "&key=" + encodeURIComponent(key) : ""), {
       method: "POST", credentials: "include", headers,
       body: JSON.stringify(Object.assign({ context: plain(cfg("INNERTUBE_CONTEXT")) || {} }, req)),
     });
@@ -782,6 +787,76 @@ function createYukiAgent(send, sendFrame) {
     if (id) navigate(id, 0, list, Number(val.index) || 0);
   }
 
+  // ------------------------------------------------- save to a playlist
+  // The account's playlists, each with whether the video is in it (what
+  // YouTube's own "Save" menu shows).
+  function saveOptions(data) {
+    const out = [], seen = new Set();
+    const text = (t) => !t ? "" : (typeof t === "string" ? t : (t.simpleText || t.content ||
+      (Array.isArray(t.runs) ? t.runs.map((r) => r.text).join("") : "")));
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      const o = n.playlistAddToOptionRenderer;
+      if (o && o.playlistId && !seen.has(o.playlistId)) {
+        seen.add(o.playlistId);
+        out.push({ list: o.playlistId, title: text(o.title), has: o.containsSelectedVideos === "ALL",
+                   privacy: String(o.privacy || "") });
+        return;
+      }
+      // the newer layout: list items with a toggle that adds / removes
+      const li = n.listItemViewModel;
+      if (li) {
+        const s = JSON.stringify(li);
+        const m = s.match(/"playlistId":"([^"]+)"/);
+        if (m && !seen.has(m[1])) {
+          seen.add(m[1]);
+          const has = /"(?:isSelected|selected|isToggled|toggled)":true/.test(s);
+          out.push({ list: m[1], title: text(li.title), has, privacy: "" });
+        }
+        return;
+      }
+      for (const k in n) walk(n[k]);
+    })(data);
+    return out;
+  }
+
+  async function saveLists(reqId, val) {
+    let items = [], error = "";
+    const id = String(val && val.id || videoId() || "");
+    try {
+      if (isMusic) throw new Error("only from www.youtube.com");
+      if (!account().loggedIn) throw new Error("signed out");
+      if (!id) throw new Error("no video");
+      items = saveOptions(await api("playlist/get_add_to_playlist", { videoIds: [id], excludeWatchLater: false }));
+    } catch (e) { error = String(e && e.message || e); }
+    send({ type: "save_lists", reqId, id, items, error, loggedIn: account().loggedIn });
+  }
+
+  // Adds the video to a playlist or takes it out; or makes a new private
+  // playlist with it (val.title, no val.list).
+  async function saveTo(reqId, val) {
+    let error = "", list = String(val && val.list || "");
+    const id = String(val && val.id || videoId() || "");
+    const add = !(val && val.add === false);
+    try {
+      if (!id) throw new Error("no video");
+      let r;
+      if (!list) {
+        r = await api("playlist/create", { title: String(val && val.title || "YukiTube").slice(0, 150),
+                                           privacyStatus: "PRIVATE", videoIds: [id] });
+        list = r.playlistId || "";
+        if (!list) throw new Error("not created");
+      } else {
+        r = await api("browse/edit_playlist", { playlistId: list, actions: [add
+          ? { action: "ACTION_ADD_VIDEO", addedVideoId: id }
+          : { action: "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", removedVideoId: id }] });
+        if (r.status && r.status !== "STATUS_SUCCEEDED") throw new Error(String(r.status));
+      }
+    } catch (e) { error = String(e && e.message || e); }
+    send({ type: "saved", reqId, id, list, add, title: val && val.title || "", error });
+  }
+
   // -------------------------------------------------------------- quality
   // The video quality the remote picked ("hd720", "large"…, or "auto"). It
   // holds for every video the page plays next; when a video does not have
@@ -917,6 +992,8 @@ function createYukiAgent(send, sendFrame) {
       case "playlists": playlists(msg.reqId, val); return;
       case "playlistItems": if (val && val.list) playlistItems(msg.reqId, val); return;
       case "openList": if (val && val.list) openList(val); break;
+      case "saveLists": saveLists(msg.reqId, val); return;
+      case "saveTo": saveTo(msg.reqId, val); return;
       case "video": videoMode(val); return;
       case "quality": setQuality(val && typeof val === "object" ? val.q : val); return;
       case "queue": queue(msg.reqId); return;
