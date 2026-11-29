@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.8"
+VERSION = "0.6.9"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -1307,9 +1307,10 @@ class RecTile(QWidget):
 
 
 class FeedCard(QWidget):
-    """One video of the YouTube feed, as YouTube's app shows it: a big
-    thumbnail with its length, the title (two lines) and the channel under it."""
-    GAP = 6
+    """One video of the YouTube feed, as one compact row: the thumbnail
+    (with its length) on the left; the title (up to three lines), the
+    channel and the views on the right."""
+    GAP = 10
     activated = Signal(dict)
     menu_requested = Signal(dict, QPoint)
 
@@ -1329,13 +1330,6 @@ class FeedCard(QWidget):
         if d.get("channel"):
             tip += "\n" + d["channel"]
         self.setToolTip(tip)
-
-    def _text_h(self):
-        return (2 * QFontMetrics(self.f_title).lineSpacing() + QFontMetrics(self.f_meta).height()
-                + 2 * self.GAP)
-
-    def height_for(self, w):
-        return round(w * 9 / 16) + self._text_h()
 
     def enterEvent(self, e):
         self._hover = True
@@ -1357,16 +1351,21 @@ class FeedCard(QWidget):
     def contextMenuEvent(self, e):
         self.menu_requested.emit(self.d, e.globalPos())
 
-    def _lines(self, text, fm, w):
-        """The title on at most two lines, the second one elided."""
+    def _lines(self, text, fm, w, n):
+        """The title on at most n lines, the last one elided."""
         words = text.split()
-        first = ""
-        while words and fm.horizontalAdvance((first + " " + words[0]).strip()) <= w:
-            first = (first + " " + words.pop(0)).strip()
-        if not first:  # one long word
-            return [fm.elidedText(text, Qt.ElideRight, w)]
+        out = []
+        while words and len(out) < n - 1:
+            line = ""
+            while words and fm.horizontalAdvance((line + " " + words[0]).strip()) <= w:
+                line = (line + " " + words.pop(0)).strip()
+            if not line:  # one long word
+                break
+            out.append(line)
         rest = " ".join(words)
-        return [first, fm.elidedText(rest, Qt.ElideRight, w)] if rest else [first]
+        if rest:
+            out.append(fm.elidedText(rest, Qt.ElideRight, w))
+        return out
 
     def paintEvent(self, e):
         vid = self.d.get("id", "")
@@ -1378,9 +1377,9 @@ class FeedCard(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        w = self.width()
-        tr = QRectF(1, 1, w - 2, round(w * 9 / 16) - 2)
-        rad = 1 if classic() else (6 if flat() else 10)
+        h = self.height()
+        tr = QRectF(1, 1, round((h - 2) * 16 / 9), h - 2)
+        rad = 1 if classic() else (5 if flat() else 8)
         path = QPainterPath()
         path.addRoundedRect(tr, rad, rad)
         p.save()
@@ -1399,9 +1398,9 @@ class FeedCard(QWidget):
         if dur:
             p.setFont(self.f_dur)
             fm = QFontMetrics(self.f_dur)
-            dw = fm.horizontalAdvance(dur) + 10
-            dh = fm.height() + 4
-            dr = QRectF(tr.right() - dw - 8, tr.bottom() - dh - 8, dw, dh)
+            dw = fm.horizontalAdvance(dur) + 8
+            dh = fm.height() + 2
+            dr = QRectF(tr.right() - dw - 5, tr.bottom() - dh - 5, dw, dh)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(10, 0, 25, 215))
             p.drawRoundedRect(dr, 3, 3)
@@ -1416,20 +1415,27 @@ class FeedCard(QWidget):
         else:
             p.setPen(QPen(qcolor(CYAN, 0.9) if self._hover else qcolor(PINK, 0.45), 1.2))
         p.drawPath(path)
-        # the title and, under it, the channel and the views
-        y = tr.bottom() + self.GAP
+        # beside it: the title, then the channel and the views
+        x = tr.right() + self.GAP
+        tw = self.width() - x - 2
+        fm_m = QFontMetrics(self.f_meta)
+        chan, views = self.d.get("channel", ""), self.d.get("views", "")
+        meta_h = fm_m.lineSpacing() * ((1 if chan else 0) + (1 if views else 0))
         p.setFont(self.f_title)
         fm = QFontMetrics(self.f_title)
+        n = max(1, min(3, int((h - 4 - meta_h - 4) // fm.lineSpacing())))
         p.setPen(QColor((PINK if flat() else CYAN) if self._hover else TEXT))
-        for line in self._lines(self.d.get("title", ""), fm, w - 4):
-            p.drawText(QPointF(2, y + fm.ascent()), line)
+        y = 3
+        for line in self._lines(self.d.get("title", ""), fm, tw, n):
+            p.drawText(QPointF(x, y + fm.ascent()), line)
             y += fm.lineSpacing()
-        meta = " · ".join(x for x in (self.d.get("channel", ""), self.d.get("views", "")) if x)
-        if meta:
-            p.setFont(self.f_meta)
-            fm = QFontMetrics(self.f_meta)
-            p.setPen(QColor(MUTED))
-            p.drawText(QPointF(2, y + self.GAP / 2 + fm.ascent()), fm.elidedText(meta, Qt.ElideRight, w - 4))
+        p.setFont(self.f_meta)
+        p.setPen(QColor(MUTED))
+        y += 4
+        for t in (chan, views):
+            if t:
+                p.drawText(QPointF(x, y + fm_m.ascent()), fm_m.elidedText(t, Qt.ElideRight, tw))
+                y += fm_m.lineSpacing()
 
 
 class FeedList(QScrollArea):
@@ -1453,7 +1459,7 @@ class FeedList(QScrollArea):
         self.body.setAutoFillBackground(False)
         self.col = QVBoxLayout(self.body)
         self.col.setContentsMargins(0, 2, 8, 6)
-        self.col.setSpacing(16)
+        self.col.setSpacing(8)
         self.more = QLabel("")
         self.more.setObjectName("hint")
         self.more.setFont(QFont(FONT_UI, 8))
@@ -1491,16 +1497,25 @@ class FeedList(QScrollArea):
         self._show_more()
 
     def _size_cards(self):
-        """Each card as tall as its width asks for (a scroll area's layout
-        does not ask the widgets for that itself)."""
+        """The cards' height: about four and a half rows in sight (a
+        scroll area's layout does not size the widgets itself); the
+        thumbnail never wider than ~45% of the row."""
         m = self.col.contentsMargins()
         w = self.viewport().width() - m.left() - m.right()
-        if w <= 0:
+        vh = self.viewport().height()
+        if w <= 0 or vh <= 0:
             return
+        h = int((vh - m.top()) / 4.5) - self.col.spacing()
+        h = max(56, min(h, round(w * 0.45 * 9 / 16)))
+        changed = False
         for c in self.cards():
-            h = c.height_for(w)
             if c.height() != h or c.minimumHeight() != h:
                 c.setFixedHeight(h)
+                changed = True
+        if changed:
+            self.col.invalidate()
+            self.col.activate()
+            self.body.updateGeometry()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -3092,6 +3107,9 @@ class Player(QWidget):
         self.mini_title.setVisible(ctl and compact)
         self.seek_w.setVisible(ctl)
         self.ctl_w.setVisible(ctl)
+        # In the feed mode no black picture waits for a video: it comes
+        # when one is opened from the feed, with the controls.
+        self.video.setVisible(self.tv_on and ctl)
         self.btn_mini.set_icon("expand" if self.mini else "collapse")
         self.btn_mini.setToolTip(T("full") if self.mini else T("compact"))
         for w in (self.t_cur, self.t_dur):
@@ -4191,8 +4209,7 @@ class Player(QWidget):
         self.tv_on = bool(on)
         self.settings.setValue("tv", self.tv_on)
         self.ws.want_frames = self.tv_on
-        self.video.setVisible(self.tv_on)
-        self._apply_mini()
+        self._apply_mini()  # shows the picture (in the feed mode, once a video is opened)
         if self.tv_on:
             self.video.set_frame(None)
             self._ask_video()
