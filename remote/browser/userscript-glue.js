@@ -26,6 +26,8 @@
 
     let out = [];
     let ws = null;
+    const keyBytes = new TextEncoder().encode(key);
+    const frameHead = new Uint8Array([0x59, 0x46, keyBytes.length, ...keyBytes]); // "YF", length, key
     const agent = createYukiAgent((msg) => {
       if (ws && ws.readyState === 1) {
         msg.tab = key; msg.agent = "userscript";
@@ -37,11 +39,28 @@
     }, (jpeg, done) => {
       // Video frames go straight away, one at a time, not with the queue.
       if (ws && ws.readyState === 1) {
-        if (ws.bufferedAmount < 1 << 20) ws.send(JSON.stringify({ type: "frame", tab: key, data: jpeg }));
-        setTimeout(() => done(true), 0);
+        if (ws.bufferedAmount < 1 << 20) {
+          if (typeof jpeg === "string") ws.send(JSON.stringify({ type: "frame", tab: key, data: jpeg }));
+          // binary: "YF", the tab key's length and the key, then the JPEG
+          else ws.send(new Blob([frameHead, jpeg]));
+        }
+        // the next frame once this one has left (a slow link drops frames)
+        const wait = () => (ws && ws.readyState === 1 && ws.bufferedAmount > 1 << 18) ? setTimeout(wait, 4) : done(true);
+        setTimeout(wait, 0);
         return;
       }
       if (!gmx) { done(false); return; }
+      if (typeof jpeg !== "string") {
+        // over HTTP the frame goes as base64 text
+        const r = new FileReader();
+        r.onload = () => { const u = String(r.result || ""); postFrame(u.slice(u.indexOf(",") + 1), done); };
+        r.onerror = () => done(true);
+        r.readAsDataURL(jpeg);
+        return;
+      }
+      postFrame(jpeg, done);
+    });
+    function postFrame(jpeg, done) {
       gmx({
         method: "POST",
         url: URL_FRAME,
@@ -52,7 +71,7 @@
         onerror: () => done(true),
         ontimeout: () => done(true),
       });
-    });
+    }
 
     if (gmx) {
       // HTTP through the userscript manager: not affected by the browser's

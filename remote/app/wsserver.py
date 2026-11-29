@@ -1,4 +1,4 @@
-"""Minimal WebSocket server built on QTcpServer (RFC 6455, text frames only).
+"""Minimal WebSocket server built on QTcpServer (RFC 6455: JSON text messages, and binary video frames).
 
 Only listens on 127.0.0.1. Browser agents (the extension background or the
 userscript) connect here and exchange JSON messages with the player.
@@ -43,7 +43,7 @@ class _Conn:
 class WsServer(QObject):
     message = Signal(int, dict)       # connection id, decoded JSON
     open_request = Signal(str)        # a second YukiTube launch: link, search or ""
-    frame = Signal(str, bytes)        # tab key, a video frame (base64 JPEG) for the video mode
+    frame = Signal(str, bytes)        # tab key, a video frame (JPEG, raw or base64) for the video mode
     connected = Signal(int)
     disconnected = Signal(int)
 
@@ -253,11 +253,13 @@ class WsServer(QObject):
                 pos += 4
             if len(buf) < pos + ln:
                 return
-            payload = bytearray(buf[pos:pos + ln])
+            payload = bytes(buf[pos:pos + ln])
             del buf[: pos + ln]
-            if masked:
-                for i in range(ln):
-                    payload[i] ^= mask[i & 3]
+            if masked and ln:
+                # XOR with the mask as one big integer: a frame of video is
+                # hundreds of KB, byte by byte in Python it stalled the UI
+                m = (mask * (ln // 4 + 1))[:ln]
+                payload = (int.from_bytes(payload, "little") ^ int.from_bytes(m, "little")).to_bytes(ln, "little")
 
             if op == 0x8:  # close
                 self._send_raw(c, 0x8, bytes(payload[:2]))
@@ -269,11 +271,20 @@ class WsServer(QObject):
             if op == 0xA:  # pong
                 continue
             if op in (0x1, 0x2):
-                c.frag = payload
+                c.frag = bytearray(payload)
                 c.frag_op = op
             elif op == 0x0:
                 c.frag += payload
             else:
+                continue
+            if fin and c.frag_op == 0x2:
+                # a video frame, binary: "YF", the tab key's length, the key,
+                # then the JPEG itself (no base64, no JSON)
+                data, c.frag = bytes(c.frag), bytearray()
+                if len(data) > 3 and data[:2] == b"YF":
+                    n = data[2]
+                    if self.want_frames:
+                        self.frame.emit(data[3:3 + n].decode("utf-8", "replace"), data[3 + n:])
                 continue
             if fin and c.frag_op == 0x1:
                 data, c.frag = bytes(c.frag), bytearray()

@@ -323,6 +323,13 @@ STRINGS = {
     "recs_more": {"en": "More music", "ro": "Altă muzică", "ru": "Другая музыка"},
 
     # the logo: music only / all of YouTube
+    "feed_all": {"en": "ALL", "ro": "TOATE", "ru": "ВСЕ"},
+    "feed_all_tip": {"en": "Your whole YouTube feed", "ro": "Tot feed-ul tău YouTube", "ru": "Вся ваша лента YouTube"},
+    "feed_shorts": {"en": "SHORTS", "ro": "SHORTS", "ru": "SHORTS"},
+    "feed_shorts_tip": {"en": "Shorts: short vertical videos", "ro": "Shorts: clipuri scurte, verticale",
+                        "ru": "Shorts: короткие вертикальные видео"},
+    "feed_live": {"en": "LIVE", "ro": "LIVE", "ru": "ЭФИР"},
+    "feed_live_tip": {"en": "Live now", "ro": "În direct acum", "ru": "Сейчас в эфире"},
     "feed_title": {"en": "YOUTUBE FOR YOU", "ro": "YOUTUBE PENTRU TINE", "ru": "YOUTUBE ДЛЯ ВАС"},
     "feed_source": {"en": "your YouTube home page", "ro": "pagina ta principală YouTube",
                     "ru": "ваша главная страница YouTube"},

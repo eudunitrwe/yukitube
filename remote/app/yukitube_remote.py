@@ -13,12 +13,13 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 
-from PySide6.QtCore import (QByteArray, QEasingCurve, QPoint, QPointF, QProcess, QRectF, QSettings, QSize, Qt,
-                            QTimer, QUrl, Signal)
+from PySide6.QtCore import (QBuffer, QByteArray, QEasingCurve, QIODevice, QObject, QPoint, QPointF, QProcess,
+                            QRectF, QSettings, QSize, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QFontDatabase,
-                           QCursor, QFontMetrics, QGuiApplication, QKeySequence, QLinearGradient, QPainter,
+                           QCursor, QFontMetrics, QGuiApplication, QImageReader, QKeySequence, QLinearGradient, QPainter,
                            QImage, QPainterPath, QPen, QPixmap, QRadialGradient, QStandardItem,
                            QStandardItemModel)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
@@ -39,7 +40,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.10"
+VERSION = "0.6.11"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -1594,6 +1595,59 @@ class NextLine(QWidget):
         p.drawText(QPointF(0, fm.ascent() + 1), fm.elidedText("▸ " + self.text, Qt.ElideRight, self.width()))
 
 
+class FrameDecoder(QObject):
+    """Decodes the video mode's JPEG frames on a thread of its own, so the
+    window stays responsive while they come (up to 60 a second). Only the
+    newest frame waiting is decoded: a late one is skipped, not queued."""
+    decoded = Signal(str, QImage)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cv = threading.Condition()
+        self._next = None
+        self._stop = False
+        threading.Thread(target=self._run, name="yukitube-frames", daemon=True).start()
+
+    def push(self, tab, data):
+        with self._cv:
+            self._next = (tab, data)
+            self._cv.notify()
+
+    def stop(self):
+        with self._cv:
+            self._stop = True
+            self._cv.notify()
+
+    def _run(self):
+        while True:
+            with self._cv:
+                while self._next is None and not self._stop:
+                    self._cv.wait()
+                if self._stop:
+                    return
+                tab, data = self._next
+                self._next = None
+            try:
+                raw = QByteArray(data) if data[:2] == b"\xff\xd8" else QByteArray.fromBase64(QByteArray(data))
+                # QImageReader lets the UI thread run while it decodes
+                # (QImage.fromData holds Python's lock all along)
+                buf = QBuffer()
+                buf.setData(raw)
+                buf.open(QIODevice.ReadOnly)
+                reader = QImageReader()
+                reader.setDevice(buf)
+                reader.setFormat(b"jpg")
+                img = reader.read()
+                reader.setDevice(None)
+                buf.close()
+                if not img.isNull():
+                    # the format QPainter draws fastest
+                    img = img.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+                    self.decoded.emit(tab, img)
+            except Exception:
+                pass
+
+
 class VideoView(QWidget):
     """The video mode's picture: frames of the playing video, sent by the
     bridge. Click: play / pause; double-click: full screen and back."""
@@ -1798,6 +1852,15 @@ class RecsStrip(QWidget):
         f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
         self.title.setFont(f)
         hdr.addWidget(self.title)
+        # the feed mode: all of it, its Shorts, or what is live now
+        self.kinds = {}
+        for kind, name in (("", "feed_all"), ("shorts", "feed_shorts"), ("live", "feed_live")):
+            c = Chip(T(name), T(name + "_tip"))
+            c.setCheckable(True)
+            c.clicked.connect(lambda _=False, k=kind: self.win.set_feed_kind(k))
+            c.hide()
+            self.kinds[kind] = c
+            hdr.addWidget(c)
         self.source = QLabel("")
         self.source.setObjectName("hint")
         self.source.setFont(QFont(FONT_UI, 8))
@@ -1889,9 +1952,20 @@ class RecsStrip(QWidget):
         self.status.setVisible(False)
         self.tiles_w.setVisible(True)
 
+    def show_kinds(self):
+        feed = getattr(self.win, "feed_mode", False)
+        now = getattr(self.win, "feed_kind", "")
+        for kind, c in self.kinds.items():
+            name = {"": "feed_all", "shorts": "feed_shorts", "live": "feed_live"}[kind]
+            c.setText(T(name))
+            c.setToolTip(T(name + "_tip"))
+            c.setChecked(kind == now)
+            c.setVisible(feed)
+
     def retranslate(self):
         feed = getattr(self.win, "feed_mode", False)
         self.title.setText(T("feed_title" if feed else "recs_title"))
+        self.show_kinds()
         self.btn_more.setToolTip(T("feed_more" if feed else "recs_more"))
 
 
@@ -2236,6 +2310,10 @@ class Player(QWidget):
         self.recs_on = self.settings.value("recs", "true") in (True, "true")
         # the logo's switch: music only, or all of YouTube (the home feed)
         self.feed_mode = self.settings.value("recs/feed", "false") in (True, "true")
+        # what the feed shows: "" all of it, "shorts" or "live"
+        self.feed_kind = str(self.settings.value("recs/feed_kind", "") or "")
+        if self.feed_kind not in ("", "shorts", "live"):
+            self.feed_kind = ""
         # In the feed mode the player's controls take no room until a video
         # is opened.
         self.feed_ctl = False
@@ -2265,6 +2343,8 @@ class Player(QWidget):
         self.tv_on = False
         self.v_quality = str(self.settings.value("video_quality", "auto") or "auto")
         self.ws = WsServer(self)
+        self.frames = FrameDecoder(self)
+        self.frames.decoded.connect(self._on_decoded, Qt.QueuedConnection)
         self.ws.frame.connect(self.on_frame)
         self.ws.userscript = userscript_bytes()
         self.ws.ping = {"app": "yukitube-remote", "version": VERSION, "tabs": 0}
@@ -2725,13 +2805,40 @@ class Player(QWidget):
 
     # ------------------------------------------------------------- painting
     def paintEvent(self, e):
+        """The window's background (glow, panel, sun and grid…) is drawn into
+        a cached picture, shown from there. A paint only for the video
+        picture (a new frame, up to 60 a second) reuses it: under the
+        video only its rounded corners show, and drawing all of it again
+        for every frame took the UI's time away."""
+        dpr = self.devicePixelRatioF()
+        cache = getattr(self, "_bg_cache", None)
+        box = e.region().boundingRect()
+        v = self.video
+        reuse = (cache is not None and cache.devicePixelRatio() == dpr and
+                 cache.width() == round(self.width() * dpr) and cache.height() == round(self.height() * dpr) and
+                 v.isVisible() and v.geometry().contains(box))
+        if not reuse:
+            cache = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
+            cache.setDevicePixelRatio(dpr)
+            cache.fill(Qt.transparent)
+            self._pd = cache
+            try:
+                self._paint_bg()
+            finally:
+                self._pd = self
+            self._bg_cache = cache
+        p = QPainter(self)
+        p.drawPixmap(QRectF(box), cache, QRectF(box.x() * dpr, box.y() * dpr, box.width() * dpr, box.height() * dpr))
+        p.end()
+
+    def _paint_bg(self):
         if classic():
             self._paint_classic()
             return
         if flat():
             self._paint_flat()
             return
-        p = QPainter(self)
+        p = QPainter(self._pd)
         p.setRenderHint(QPainter.Antialiasing)
         m = self.PANEL_MARGIN
         r = QRectF(self.rect()).adjusted(m, m, -m, -m)
@@ -2843,7 +2950,7 @@ class Player(QWidget):
     def _paint_flat(self):
         """The flat skins (Windows 11, Nord): a rounded panel with a soft
         shadow, a second layer under the player, a thin border."""
-        p = QPainter(self)
+        p = QPainter(self._pd)
         p.setRenderHint(QPainter.Antialiasing)
         m = self.PANEL_MARGIN
         r = QRectF(self.rect()).adjusted(m, m, -m, -m)
@@ -2944,7 +3051,7 @@ class Player(QWidget):
         """The classic skin: a dark brushed-steel case, a ridged title strip
         behind the header, and black LCD displays for the song and the
         search results."""
-        p = QPainter(self)
+        p = QPainter(self._pd)
         m = self.PANEL_MARGIN
         r = QRectF(self.rect()).adjusted(m, m, -m, -m)
         alpha = int(255 * max(0.35, self.opacity))
@@ -3947,7 +4054,7 @@ class Player(QWidget):
         now = time.monotonic()
         if acc is None and now - self.started < 8:
             return  # YouTube is still starting
-        want = ("feed:" if self.feed_mode else "") + ("google" if acc else "local")
+        want = (f"feed{self.feed_kind}:" if self.feed_mode else "") + ("google" if acc else "local")
         vid = self.cur_state.get("id")
         if want != self.recs_key:
             self.load_recs()
@@ -3966,7 +4073,7 @@ class Player(QWidget):
         self.recs_loaded_at = time.monotonic()
         self._recs_vid = self.cur_state.get("id")
         acc = self._signed_in()
-        self.recs_key = ("feed:" if self.feed_mode else "") + ("google" if acc else "local")
+        self.recs_key = (f"feed{self.feed_kind}:" if self.feed_mode else "") + ("google" if acc else "local")
         if not self.recs.items:
             self.recs.set_status(T("recs_loading"))
         key, tab = self._youtube_tab()
@@ -3975,7 +4082,8 @@ class Player(QWidget):
             self.feed_more_req += 1  # what was asked for the old feed is not wanted
             if tab:
                 self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "feed", "reqId": req,
-                                           "value": {"seeds": self.history.seeds(3)}})
+                                           "value": {"seeds": self.history.seeds(3), "kind": self.feed_kind,
+                                                     "terms": self._feed_terms()}})
                 QTimer.singleShot(30000, lambda: self._feed_local(req) if req == self.recs_req and
                                   not self._recs_done else None)
                 self._recs_done = False
@@ -4027,6 +4135,11 @@ class Player(QWidget):
         """Music like what is played most here (and what plays now): the
         YouTube Mix of each, songs only."""
         self._recs_done = True
+        if self.feed_kind:
+            # Shorts and Live come only through the YouTube page
+            self.recs.items = []
+            self.recs.set_status(T("feed_failed"))
+            return
         cur = self.cur_state.get("id")
         seeds = self.history.seeds(3)
         if cur and cur not in seeds:
@@ -4095,6 +4208,28 @@ class Player(QWidget):
             rep = self.net.get(self._yt_request(f"https://www.youtube.com/watch?v={seed}&hl=en"))
             rep.finished.connect(lambda rep=rep, seed=seed: done(rep, seed))
 
+    def set_feed_kind(self, kind):
+        """The feed's chips: all of it, its Shorts, or what is live now."""
+        if kind != self.feed_kind:
+            self.feed_kind = kind
+            self.settings.setValue("recs/feed_kind", kind)
+            self.recs.items = []
+            self.recs.feed.set_items([])
+            self.recs.set_status(T("recs_loading"))
+        self.recs.show_kinds()
+        self.load_recs()
+
+    def _feed_terms(self):
+        """What Shorts and Live are searched for: the channels (and, without
+        a channel, the titles) played most here lately."""
+        terms = []
+        for vid in self.history.seeds(8):
+            e = self.history.items.get(vid) or {}
+            t = (e.get("channel") or e.get("title") or "").strip()
+            if t and t not in terms:
+                terms.append(t)
+        return terms[:6]
+
     def feed_more(self):
         """The feed was scrolled near its end: its next videos — YouTube's
         next rows, or what it suggests next to the last ones shown."""
@@ -4109,7 +4244,8 @@ class Player(QWidget):
         key, tab = self._youtube_tab()
         if tab:
             self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "feedMore", "reqId": req,
-                                       "value": {"token": self.feed_next, "seeds": seeds, "seen": seen}})
+                                       "value": {"token": self.feed_next, "seeds": seeds, "seen": seen,
+                                                 "kind": self.feed_kind, "terms": self._feed_terms()}})
             QTimer.singleShot(30000, lambda: self._feed_more_failed(req))
             return
         got = {}
@@ -4314,7 +4450,7 @@ class Player(QWidget):
         w = self.video.width() * self.devicePixelRatioF()
         if self.video_full:
             w = max(w, self.video_full.width() * self.video_full.devicePixelRatioF())
-        self.cmd("video", {"on": True, "w": int(min(1920, w)), "fps": 25, "q": self._want_quality(w)})
+        self.cmd("video", {"on": True, "w": int(min(1920, w)), "fps": 60, "q": self._want_quality(w)})
 
     # ------------------------------------------------------- video quality
     # YouTube's names for the qualities, best first, and how they are shown.
@@ -4327,6 +4463,10 @@ class Player(QWidget):
         pixels wide (the frames are never wider than that)."""
         if self.v_quality != "auto":
             return self.v_quality
+        # YouTube gives 60 fps only from 720p up: a video made at 60 fps
+        # plays at its own rate, not at half of it
+        if self.cur_state.get("fps60") and w <= 1280:
+            return "hd720"
         for q, lim in (("tiny", 256), ("small", 426), ("medium", 640), ("large", 854), ("hd720", 1280)):
             if w <= lim:
                 return q
@@ -4372,8 +4512,10 @@ class Player(QWidget):
     def on_frame(self, tab, data):
         if not self.tv_on or tab != self.cur_key:
             return
-        img = QImage.fromData(QByteArray.fromBase64(QByteArray(data)), "JPG")
-        if img.isNull():
+        self.frames.push(tab, data)  # decoded off the UI thread -> _on_decoded
+
+    def _on_decoded(self, tab, img):
+        if not self.tv_on or tab != self.cur_key:
             return
         self.video.set_frame(img)
         if self.video_full:

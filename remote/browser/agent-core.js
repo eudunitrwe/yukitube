@@ -199,6 +199,7 @@ function createYukiAgent(send, sendFrame) {
       account: account(),
       quality: quality(),
       qualities: qualities(),
+      fps60: fps60(),
       next: nextInfo(),
       list: listId(),
       host: location.hostname,
@@ -365,7 +366,9 @@ function createYukiAgent(send, sendFrame) {
   const cfg = (k) => { try { return pageWin.ytcfg.get(k); } catch (e) { return undefined; } };
   const plain = (o) => o === undefined ? undefined : JSON.parse((pageWin.JSON || JSON).stringify(o));
 
-  function musicChipToken(data) {
+  function musicChipToken(data) { return chipToken(data, MUSIC); }
+  // The home page's chip (Music, Live…) whose name matches re: its token.
+  function chipToken(data, re) {
     let token = "";
     const txt = (n) => !n ? "" : typeof n === "string" ? n : n.simpleText || n.content ||
       (n.runs || []).map((x) => x.text).join("");
@@ -380,7 +383,7 @@ function createYukiAgent(send, sendFrame) {
       if (Array.isArray(n)) { n.forEach(walk); return; }
       for (const k in n) {
         const v = n[k];
-        if (/chip/i.test(k) && v && typeof v === "object" && !Array.isArray(v) && MUSIC.test(txt(v.text).trim())) {
+        if (/chip/i.test(k) && v && typeof v === "object" && !Array.isArray(v) && re.test(txt(v.text).trim())) {
           token = tokenIn(v);
           if (token) return;
         }
@@ -502,14 +505,131 @@ function createYukiAgent(send, sendFrame) {
     send({ type: "recommendations", reqId, items, error, loggedIn: account().loggedIn, fresh: recent.length > 0 });
   }
 
+  // Shorts in a page's data (the home feed's Shorts shelves, a search for
+  // Shorts): the newer lockups and the older reel items.
+  function shortsIn(data, limit) {
+    const items = [], seen = new Set();
+    const txt = (n) => !n ? "" : typeof n === "string" ? n : n.content || n.simpleText ||
+      (n.runs || []).map((x) => x.text).join("");
+    const walk = (n) => {
+      if (items.length >= limit || !n || typeof n !== "object") return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      const sl = n.shortsLockupViewModel;
+      if (sl) {
+        const ep = sl.onTap && sl.onTap.innertubeCommand && sl.onTap.innertubeCommand.reelWatchEndpoint;
+        const id = (ep && ep.videoId) || String(sl.entityId || "").replace(/^shorts-shelf-item-/, "");
+        const md = sl.overlayMetadata || {};
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          items.push({ id, title: txt(md.primaryText) || txt(sl.accessibilityText), channel: "",
+            duration: "SHORTS", views: txt(md.secondaryText), short: true });
+        }
+        return;
+      }
+      const ri = n.reelItemRenderer;
+      if (ri && ri.videoId) {
+        if (!seen.has(ri.videoId)) {
+          seen.add(ri.videoId);
+          items.push({ id: ri.videoId, title: txt(ri.headline), channel: "", duration: "SHORTS",
+            views: txt(ri.viewCountText), short: true });
+        }
+        return;
+      }
+      for (const k in n) if (k !== "adSlotRenderer") walk(n[k]);
+    };
+    walk(data);
+    return items;
+  }
+
+  // YouTube's search with a filter (sp: Shorts, Live), as its page asks for
+  // it: the results and the token for the next ones.
+  const SP_SHORTS = "EgIQCQ==", SP_LIVE = "EgJAAQ==";
+  async function searchFor(q, sp, kind) {
+    const data = await api("search", { query: q, params: sp });
+    return { items: kind === "shorts" ? shortsIn(data, 60) : videosIn(data, 60), next: moreToken(data) };
+  }
+  // What to search for: the channels and titles played lately here.
+  function searchTerms(val, fallback) {
+    const t = (val && Array.isArray(val.terms) ? val.terms.map(String).filter(Boolean) : []);
+    return t.length ? t[Math.floor(Math.random() * t.length)] : fallback;
+  }
+
+  // The feed's Shorts or Live: from the home page (the account's own), then
+  // a search with that filter for what is played here. Tokens for more:
+  // "h:" the home page's next rows, "s:" the search's next results.
+  async function feedKind(kind, val) {
+    let items = [], next = "";
+    if (kind === "live") {
+      try {
+        const token = chipToken(await pageData("/"), LIVE_CHIP);
+        if (token) {
+          const data = await browseMore(token);
+          items = videosIn(data, 60);
+          const t = moreToken(data);
+          next = t ? "h:" + t : "";
+        }
+      } catch (e) { items = []; }
+    } else {
+      try {
+        let data = await browse({ browseId: "FEwhat_to_watch" });
+        items = shortsIn(data, 60);
+        // the Shorts shelves are a few rows apart: two more pages of the feed
+        for (let i = 0; i < 2 && items.length < 12; i++) {
+          const t = moreToken(data);
+          if (!t) break;
+          data = await browseMore(t);
+          const have = new Set(items.map((x) => x.id));
+          items = items.concat(shortsIn(data, 60).filter((x) => !have.has(x.id)));
+        }
+      } catch (e) { items = []; }
+    }
+    const generic = kind === "live" ? "live" : "shorts";
+    for (const q of [searchTerms(val, generic), generic]) {
+      if (items.length >= 12) break;
+      const r = await searchFor(q, kind === "live" ? SP_LIVE : SP_SHORTS, kind);
+      const have = new Set(items.map((x) => x.id));
+      items = items.concat(r.items.filter((x) => !have.has(x.id)));
+      if (r.next) next = "s:" + r.next;
+    }
+    return { items, next };
+  }
+  const LIVE_CHIP = /^(live|[iî]n direct|live acum|в эфире|прямые трансляции|en direct|en vivo|ao vivo|na żywo|canlı|im livestream)$/i;
+
+  async function kindMore(kind, token, val) {
+    if (token.startsWith("s:")) {
+      const data = await api("search", { continuation: token.slice(2) });
+      const t = moreToken(data);
+      return { items: kind === "shorts" ? shortsIn(data, 60) : videosIn(data, 60), next: t ? "s:" + t : "" };
+    }
+    if (token.startsWith("h:")) {
+      const data = await browseMore(token.slice(2));
+      const t = moreToken(data);
+      return { items: kind === "shorts" ? shortsIn(data, 60) : videosIn(data, 60), next: t ? "h:" + t : "" };
+    }
+    // nothing more from where it came: another search
+    const r = await searchFor(searchTerms(val, kind === "live" ? "live" : "shorts"),
+      kind === "live" ? SP_LIVE : SP_SHORTS, kind);
+    return { items: r.items, next: r.next ? "s:" + r.next : "" };
+  }
+
   // All of YouTube, not only music: the home page's feed (for the account
   // signed in, or for what this browser watched), then, when that is thin
   // (signed out, no history), what YouTube suggests next to what was played
   // here lately.
   async function feed(reqId, val) {
     let items = [], error = "", next = "";
+    const kind = val && (val.kind === "shorts" || val.kind === "live") ? val.kind : "";
     try {
       if (isMusic) throw new Error("feed only from www.youtube.com");
+      if (kind) {
+        const r = await feedKind(kind, val);
+        items = r.items.slice(0, 60);
+        next = r.next;
+        if (!items.length) throw new Error("empty feed");
+        send({ type: "recommendations", reqId, items, error, next, kind: "feed", feedKind: kind,
+          loggedIn: account().loggedIn });
+        return;
+      }
       // asked the way YouTube's own page asks for it, so that its next
       // rows (the continuation) are given too
       try {
@@ -535,7 +655,8 @@ function createYukiAgent(send, sendFrame) {
       items = items.slice(0, 60);
       if (!items.length) throw new Error("empty feed");
     } catch (e) { error = String(e && e.message || e); }
-    send({ type: "recommendations", reqId, items, error, next, kind: "feed", loggedIn: account().loggedIn });
+    send({ type: "recommendations", reqId, items, error, next, kind: "feed", feedKind: kind,
+      loggedIn: account().loggedIn });
   }
 
   // The feed's next rows, as YouTube loads them when its page is scrolled
@@ -543,8 +664,18 @@ function createYukiAgent(send, sendFrame) {
   // history) what YouTube suggests next to the last videos shown.
   async function feedMore(reqId, val) {
     let items = [], error = "", next = "";
+    const kind = val && (val.kind === "shorts" || val.kind === "live") ? val.kind : "";
     try {
       if (isMusic) throw new Error("feed only from www.youtube.com");
+      if (kind) {
+        const seen = new Set(val && Array.isArray(val.seen) ? val.seen.map(String) : []);
+        const r = await kindMore(kind, String(val.token || ""), val);
+        items = r.items.filter((x) => !seen.has(x.id));
+        next = r.next;
+        if (!items.length && !next) throw new Error("no more");
+        send({ type: "recommendations", reqId, items, error, next, kind: "feedMore" });
+        return;
+      }
       const token = val && val.token ? String(val.token) : "";
       if (token) {
         const data = await browseMore(token);
@@ -867,6 +998,11 @@ function createYukiAgent(send, sendFrame) {
     const r = call("getAvailableQualityLevels");
     return (r.ok && Array.isArray(r.v) ? Array.from(r.v) : []).filter((q) => QORDER.includes(q));
   }
+  // The video has a 60 fps version (YouTube's "720p60" and up).
+  function fps60() {
+    const r = call("getAvailableQualityData");
+    return r.ok && Array.isArray(r.v) && r.v.some((d) => d && /p(48|50|60)/.test(String(d.qualityLabel || "")));
+  }
   function quality() {
     const r = call("getPlaybackQuality");
     return r.ok && typeof r.v === "string" ? r.v : "";
@@ -909,31 +1045,58 @@ function createYukiAgent(send, sendFrame) {
   // The remote's video mode: frames of the playing video, drawn into a
   // canvas and sent as JPEG, while the remote keeps asking (every few
   // seconds; it stops on its own when the remote stops asking).
+  // Each new picture of the video is sent (its own frame rate, up to
+  // maxFps): the page checks for one every few milliseconds, and a frame
+  // still on its way makes the next ones wait (a slow link drops frames,
+  // it does not fall behind).
   let videoUntil = 0, videoW = 854, videoTimer = 0, frameBusy = false, lastFrameT = -1, lastFrameAt = 0;
+  let maxFps = 60, lastShown = -1, lastSentAt = 0;
   let canvas = null;
+  function shownFrames(v) {
+    try {
+      const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
+      if (q) return q.totalVideoFrames - q.droppedVideoFrames;
+    } catch (e) {}
+    return -1;
+  }
   function frameTick() {
     if (!sendFrame || Date.now() > videoUntil) { clearInterval(videoTimer); videoTimer = 0; return; }
     if (frameBusy) return;
     const v = video();
     if (!v || v.readyState < 2 || !v.videoWidth) return;
     const now = Date.now();
-    // A still picture (paused) is sent again once a second only.
-    if (v.currentTime === lastFrameT && now - lastFrameAt < 1000) return;
+    if (now - lastSentAt < 1000 / maxFps - 2) return;
+    // Only a new picture; a still one (paused) is sent again once a second.
+    const shown = shownFrames(v);
+    const fresh = shown >= 0 ? shown !== lastShown : v.currentTime !== lastFrameT;
+    if (!fresh && now - lastFrameAt < 1000) return;
     const w = Math.min(videoW, v.videoWidth), h = Math.round(w * v.videoHeight / v.videoWidth);
     if (!canvas) canvas = document.createElement("canvas");
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    let data = "";
     try {
-      canvas.getContext("2d").drawImage(v, 0, 0, w, h);
-      data = canvas.toDataURL("image/jpeg", 0.72);
+      canvas.getContext("2d", { alpha: false }).drawImage(v, 0, 0, w, h);
     } catch (e) { return; }
+    lastShown = shown;
     lastFrameT = v.currentTime;
     lastFrameAt = now;
+    lastSentAt = now;
     frameBusy = true;
-    sendFrame(data.slice(data.indexOf(",") + 1), (more) => {
+    const done = (more) => {
       frameBusy = false;
       if (more === false) videoUntil = 0;
-    });
+    };
+    // toBlob encodes off the page's thread; the raw JPEG goes as it is
+    // (binary) where the bridge can, else as base64 text.
+    if (canvas.toBlob) {
+      canvas.toBlob((blob) => {
+        if (!blob) { done(true); return; }
+        sendFrame(blob, done);
+      }, "image/jpeg", 0.72);
+    } else {
+      let data = "";
+      try { data = canvas.toDataURL("image/jpeg", 0.72); } catch (e) { done(true); return; }
+      sendFrame(data.slice(data.indexOf(",") + 1), done);
+    }
   }
 
   function videoMode(val) {
@@ -941,9 +1104,13 @@ function createYukiAgent(send, sendFrame) {
     if (!sendFrame) return;
     if (!val || !val.on) { videoUntil = 0; return; }
     videoW = Math.max(160, Math.min(1920, Number(val.w) || 854));
+    // older remotes ask for 25 a second: the video's own rate for the newer
+    // ones (they ask up to 60)
+    maxFps = Math.max(5, Math.min(60, Number(val.fps) || 25));
     videoUntil = Date.now() + 6000;
     lastFrameT = -1;
-    if (!videoTimer) videoTimer = setInterval(frameTick, Math.round(1000 / Math.max(5, Math.min(30, Number(val.fps) || 25))));
+    lastShown = -1;
+    if (!videoTimer) videoTimer = setInterval(frameTick, 4);
   }
 
   function handle(msg) {
