@@ -6,13 +6,6 @@
 ;
 ; Built by bin/dist:
 ;   makensis -DVERSION=<version> -DSRC=<YukiTube folder> -DOUTFILE=<exe> windows/installer.nsi
-;
-; For a signed release (bin/dist-windows), the uninstaller is signed apart:
-;   -DUNINST_ONLY -DUNINST_EXPORT=<file>   copies the uninstaller makensis made
-;                                          to <file> (the program's files are
-;                                          left out: only it is wanted)
-;   -DUNINST_SIGNED=<file>                 puts <file>, that uninstaller once
-;                                          signed, in the installer instead
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -52,14 +45,6 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT License, eudunitrwe"
 !insertmacro MUI_LANGUAGE "Romanian"
 !insertmacro MUI_LANGUAGE "Russian"
 
-; %1 is the uninstaller makensis has just made (NSIS 3.08+).
-!ifdef UNINST_EXPORT
-  !uninstfinalize 'cp "%1" "${UNINST_EXPORT}"'
-!endif
-!ifdef UNINST_SIGNED
-  !uninstfinalize 'cp "${UNINST_SIGNED}" "%1"'
-!endif
-
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\YukiTube"
 
 ; YukiTube running from the install folder (the player's Python, its Firefox)
@@ -83,9 +68,7 @@ Section "YukiTube"
   ; A previous version's files go first, so nothing stale stays behind.
   RMDir /r "$INSTDIR\App"
   SetOutPath "$INSTDIR"
-!ifndef UNINST_ONLY
   File /r /x "Creeaza-scurtaturi.cmd" /x "Sterge-scurtaturi.cmd" /x "INSTALARE.txt" /x "shortcuts.ps1" /x "Data" "${SRC}\*.*"
-!endif
   FileOpen $0 "$INSTDIR\App\installed" w
   FileWrite $0 "${VERSION}"
   FileClose $0

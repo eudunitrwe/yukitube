@@ -412,6 +412,10 @@ function createYukiAgent(send, sendFrame) {
   // A continuation of a page (the next rows of a feed or a playlist), as
   // YouTube's own scripts ask for it.
   async function browseMore(token) {
+    return browse({ continuation: token });
+  }
+
+  async function browse(req) {
     const headers = {
       "Content-Type": "application/json",
       "X-Youtube-Client-Name": String(cfg("INNERTUBE_CONTEXT_CLIENT_NAME") || 1),
@@ -424,7 +428,7 @@ function createYukiAgent(send, sendFrame) {
     const key = cfg("INNERTUBE_API_KEY");
     const res = await fetch("/youtubei/v1/browse?prettyPrint=false" + (key ? "&key=" + encodeURIComponent(key) : ""), {
       method: "POST", credentials: "include", headers,
-      body: JSON.stringify({ context: plain(cfg("INNERTUBE_CONTEXT")) || {}, continuation: token }),
+      body: JSON.stringify(Object.assign({ context: plain(cfg("INNERTUBE_CONTEXT")) || {} }, req)),
     });
     if (!res.ok) throw new Error("HTTP " + res.status);
     return res.json();
@@ -498,10 +502,20 @@ function createYukiAgent(send, sendFrame) {
   // (signed out, no history), what YouTube suggests next to what was played
   // here lately.
   async function feed(reqId, val) {
-    let items = [], error = "";
+    let items = [], error = "", next = "";
     try {
       if (isMusic) throw new Error("feed only from www.youtube.com");
-      try { items = await pageVideos("/", 60); } catch (e) { items = []; }
+      // asked the way YouTube's own page asks for it, so that its next
+      // rows (the continuation) are given too
+      try {
+        const data = await browse({ browseId: "FEwhat_to_watch" });
+        items = videosIn(data, 60);
+        next = moreToken(data);
+      } catch (e) { items = []; }
+      if (!items.length) {
+        try { items = await pageVideos("/", 60); } catch (e) { items = []; }
+        next = "";
+      }
       if (items.length < 10) {
         const seeds = [];
         const cur = videoId();
@@ -510,14 +524,71 @@ function createYukiAgent(send, sendFrame) {
           if (seeds.length >= 3) break;
           if (!seeds.includes(id)) seeds.push(id);
         }
-        const rel = await Promise.all(seeds.map((id) => pageVideos("/watch?v=" + encodeURIComponent(id), 25).catch(() => [])));
-        const seen = new Set(items.map((v) => v.id).concat(seeds));
-        for (let i = 0; i < 25; i++) rel.forEach((r) => { const v = r[i]; if (v && v.id && !seen.has(v.id)) { seen.add(v.id); items.push(v); } });
+        items = items.concat(await relatedTo(seeds, new Set(items.map((v) => v.id))));
+        next = "";
       }
       items = items.slice(0, 60);
       if (!items.length) throw new Error("empty feed");
     } catch (e) { error = String(e && e.message || e); }
-    send({ type: "recommendations", reqId, items, error, kind: "feed", loggedIn: account().loggedIn });
+    send({ type: "recommendations", reqId, items, error, next, kind: "feed", loggedIn: account().loggedIn });
+  }
+
+  // The feed's next rows, as YouTube loads them when its page is scrolled
+  // down: the home feed's continuation, or (without one: signed out, no
+  // history) what YouTube suggests next to the last videos shown.
+  async function feedMore(reqId, val) {
+    let items = [], error = "", next = "";
+    try {
+      if (isMusic) throw new Error("feed only from www.youtube.com");
+      const token = val && val.token ? String(val.token) : "";
+      if (token) {
+        const data = await browseMore(token);
+        items = videosIn(data, 60);
+        next = moreToken(data);
+      }
+      if (!items.length) {
+        const seeds = (val && Array.isArray(val.seeds) ? val.seeds.map(String) : []).slice(0, 3);
+        items = await relatedTo(seeds, new Set(val && Array.isArray(val.seen) ? val.seen.map(String) : []));
+        next = "";
+      }
+      if (!items.length) throw new Error("no more");
+    } catch (e) { error = String(e && e.message || e); }
+    send({ type: "recommendations", reqId, items, error, next, kind: "feedMore" });
+  }
+
+  // Videos suggested next to these, taken in turns, without those in seen.
+  async function relatedTo(seeds, seen) {
+    const rel = await Promise.all(seeds.map((id) => pageVideos("/watch?v=" + encodeURIComponent(id), 25).catch(() => [])));
+    const items = [];
+    seeds.forEach((id) => seen.add(id));
+    for (let i = 0; i < 25; i++) rel.forEach((r) => { const v = r[i]; if (v && v.id && !seen.has(v.id)) { seen.add(v.id); items.push(v); } });
+    return items;
+  }
+
+  // The token for a feed's next rows: its last continuationItemRenderer
+  // (the chips at the top have tokens too, those are other feeds).
+  function moreToken(data) {
+    const tokenIn = (n) => {
+      if (!n || typeof n !== "object") return "";
+      if (n.continuationCommand && n.continuationCommand.token) return n.continuationCommand.token;
+      for (const k in n) { const t = tokenIn(n[k]); if (t) return t; }
+      return "";
+    };
+    let token = "";
+    const walk = (n) => {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      const c = n.continuationItemRenderer;
+      if (c) {
+        // directly, or wrapped (commandExecutorCommand) as YouTube does now
+        const t = tokenIn(c);
+        if (t) token = t;
+        return;
+      }
+      for (const k in n) walk(n[k]);
+    };
+    walk(data);
+    return token;
   }
 
   // ------------------------------------------------------------ playlists
@@ -842,6 +913,7 @@ function createYukiAgent(send, sendFrame) {
       case "search": search(String(val || ""), msg.reqId); return;
       case "recommend": recommend(msg.reqId, val); return;
       case "feed": feed(msg.reqId, val); return;
+      case "feedMore": feedMore(msg.reqId, val); return;
       case "playlists": playlists(msg.reqId, val); return;
       case "playlistItems": if (val && val.list) playlistItems(msg.reqId, val); return;
       case "openList": if (val && val.list) openList(val); break;

@@ -12,10 +12,8 @@
 #                                            C:\Program Files (x86)\YukiTube
 #   yukitube-<version>-android.apk           the Android app (android/make-apk)
 #
-# Releases are built by GitHub Actions (.github/workflows/release.yml) when
-# a tag vX.Y.Z is pushed; bin/dist is the same build at home. Parts can be
-# left out: --no-linux (the .tar.xz and the Arch package), --no-windows,
-# --no-android.
+# Parts can be left out: --no-linux (the .tar.xz and the Arch package),
+# --no-windows, --no-android.
 #
 # Each carries the verified add-ons, so installing needs no download. Only
 # what YukiTube uses is kept, to keep the downloads small.

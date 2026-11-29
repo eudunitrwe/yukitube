@@ -18,7 +18,7 @@ Făcut de **[eudunitrwe](https://github.com/eudunitrwe)** cu ajutorul **[Claude 
 - **Search** (🔍 or `Ctrl+F`) and play with one click.
 - **Playlists** (☰♪): your own (Liked videos, Watch later and the rest) and the ones YouTube suggests for you; ☰ on a playlist shows its songs.
 - **Video mode** (📺): the window grows and shows the video; the ⛶ button in its bottom right corner (or a double-click) makes it full screen, the button next to it picks the quality.
-- **Music for you:** recommendations based on what you listen to; click the logo for your whole YouTube feed.
+- **Music for you:** recommendations based on what you listen to; click the logo for your whole YouTube feed, in big cards that keep coming as you scroll down.
 - Play/pause, previous/next, seek, volume, speed, loop, like.
 - Sign in with your **Google account** (👤) for your playlists and personal recommendations.
 - **Skins:** Retrowave, classic 90s, Windows 11 light/dark, Nord, Arch_D.
@@ -62,17 +62,6 @@ From the [latest release](https://github.com/eudunitrwe/yukitube/releases/latest
 
 YukiTube keeps playing with the screen off or in another app (controls in the notification and on the lock screen). Back or Home leaves it playing; to quit, use ⚙ Settings → Quit YukiTube, the ✕ in the notification, or swipe it away from the recent apps. Share a YouTube link to YukiTube to play it. Updates install from ⚙ Settings → Update now.
 
-### Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-The Windows files (`YukiTube.exe`, the installer and its uninstaller) are built from this repository by [GitHub Actions](.github/workflows/windows.yml) and signed only after a maintainer approves each release.
-
-- Committers and reviewers: [eudunitrwe](https://github.com/eudunitrwe)
-- Approvers: [eudunitrwe](https://github.com/eudunitrwe)
-
-**Privacy:** YukiTube talks only to YouTube and Google (what you play, search and sign in to) and to GitHub, to check for updates (turn it off in ⚙ Settings). It sends no data anywhere else and has no telemetry; the Firefox it runs has Mozilla's telemetry turned off.
-
 ---
 
 ## 🇷🇴 Română
@@ -83,7 +72,7 @@ The Windows files (`YukiTube.exe`, the installer and its uninstaller) are built 
 - **Căutare** (🔍 sau `Ctrl+F`) și redare dintr-un click.
 - **Playlisturi** (☰♪): ale tale (Videoclipuri apreciate, De vizionat mai târziu și celelalte) și cele propuse de YouTube pentru tine; ☰ de pe un playlist îi arată melodiile.
 - **Mod video** (📺): fereastra se mărește și arată videoclipul; butonul ⛶ din colțul lui din dreapta-jos (sau dublu-click) îl face pe tot ecranul, butonul de lângă alege calitatea.
-- **Muzică pentru tine:** recomandări după ce asculți; apasă pe logo pentru tot feed-ul tău YouTube.
+- **Muzică pentru tine:** recomandări după ce asculți; apasă pe logo pentru tot feed-ul tău YouTube, în carduri mari care tot vin pe măsură ce derulezi în jos.
 - Pauză/redare, anterior/următor, derulare, volum, viteză, repetare, like.
 - Conectare cu **contul Google** (👤) pentru playlisturile tale și recomandări personale.
 - **Skin-uri:** Retrowave, clasic anii ’90, Windows 11 luminos/întunecat, Nord, Arch_D.
@@ -126,14 +115,3 @@ Prima pornire durează câteva secunde în plus, cât YukiTube se pregătește s
 Din [ultima versiune](https://github.com/eudunitrwe/yukitube/releases/latest), descarcă `yukitube-<versiune>-android.apk` pe telefon și deschide-l. Dacă Android cere, permite-i browserului să **instaleze aplicații necunoscute**, apoi apasă **Instalează**.
 
 YukiTube cântă și cu ecranul stins sau din altă aplicație (butoane în notificare și pe ecranul de blocare). Înapoi sau Acasă îl lasă să cânte; ca să-l închizi: ⚙ Setări → Închide YukiTube, ✕ din notificare, sau glisează-l din aplicațiile recente. Partajează un link YouTube către YukiTube ca să-l redai. Actualizările se instalează din ⚙ Setări → Actualizează acum.
-
-### Politica de semnare a codului
-
-Semnare de cod gratuită oferită de [SignPath.io](https://about.signpath.io), certificat de la [SignPath Foundation](https://signpath.org).
-
-Fișierele pentru Windows (`YukiTube.exe`, installerul și dezinstalatorul lui) sunt construite din acest repository de [GitHub Actions](.github/workflows/windows.yml) și semnate doar după ce un maintainer aprobă fiecare versiune.
-
-- Commiteri și revieweri: [eudunitrwe](https://github.com/eudunitrwe)
-- Aprobatori: [eudunitrwe](https://github.com/eudunitrwe)
-
-**Confidențialitate:** YukiTube comunică doar cu YouTube și Google (ce redai, cauți și unde te conectezi) și cu GitHub, ca să verifice actualizările (se poate opri din ⚙ Setări). Nu trimite date nicăieri altundeva și nu are telemetrie; Firefox-ul pe care îl folosește are telemetria Mozilla oprită.

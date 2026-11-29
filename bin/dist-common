@@ -1,4 +1,4 @@
-# Sourced by bin/dist and bin/dist-windows: versions, downloads and the
+# Sourced by bin/dist: versions, downloads and the
 # staging steps both use. The caller sets `work` (a scratch folder) first.
 
 # Firefox for Windows, 64-bit, Romanian. To update, take the line for

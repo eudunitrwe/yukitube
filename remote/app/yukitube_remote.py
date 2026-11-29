@@ -24,8 +24,8 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QFo
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QMenu, QMessageBox,
-                               QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QSystemTrayIcon,
-                               QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate,
+                               QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import icons
 import i18n
@@ -39,7 +39,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.6"
+VERSION = "0.6.7"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -750,10 +750,36 @@ class Logo(QWidget):
         self._hover = False
         self.setCursor(Qt.PointingHandCursor)
 
+    # The feed mode's colors: a warm sunset, red to orange to gold (deeper
+    # on light skins, so they read on a light background).
+    FEED_DARK = ("#ff4b5c", "#ff8a3d", "#ffd166")
+    FEED_LIGHT = ("#d93025", "#e8590c", "#e09f00")
+
     def set_feed(self, on):
-        self.feed = bool(on)
+        on = bool(on)
+        first = not hasattr(self, "_mix")
+        self.feed = on
         self.setToolTip(T("logo_to_music") if self.feed else T("logo_to_feed"))
+        if first or not self.isVisible():
+            self._mix = 1.0 if on else 0.0  # 0: music colors, 1: feed colors
+            self.update()
+            return
+        # the colors pass from one mode to the other
+        if not hasattr(self, "_fade"):
+            self._fade = QTimer(self)
+            self._fade.timeout.connect(self._fade_step)
+        self._fade.start(16)
+
+    def _fade_step(self):
+        target = 1.0 if self.feed else 0.0
+        step = 16 / 300
+        self._mix = min(target, self._mix + step) if target > self._mix else max(target, self._mix - step)
+        if self._mix == target:
+            self._fade.stop()
         self.update()
+
+    def _feed_colors(self):
+        return self.FEED_LIGHT if QColor(TEXT).lightness() < 128 else self.FEED_DARK
 
     def enterEvent(self, e):
         self._hover = True
@@ -773,23 +799,57 @@ class Logo(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        # the mode: a note (music only) or a house (YouTube's home feed)
+        mix = getattr(self, "_mix", 1.0 if self.feed else 0.0)
+        # the mode: a note (music only) or a house (YouTube's home feed),
+        # in the feed's red when it is the feed
         if self._hover:
-            col = PINK if flat() else CYAN
-        elif classic():
-            col = "#e6e6f0"
+            col = QColor(PINK if flat() else CYAN)
         else:
-            col = MUTED
+            base = QColor("#e6e6f0" if classic() else MUTED)
+            if self.feed:
+                f = QColor(self._feed_colors()[0])
+                col = QColor.fromRgbF(base.redF() + (f.redF() - base.redF()) * mix,
+                                      base.greenF() + (f.greenF() - base.greenF()) * mix,
+                                      base.blueF() + (f.blueF() - base.blueF()) * mix)
+            else:
+                col = base
         isz = 14
-        pm = icons.pixmap("home" if self.feed else "music", QColor(col).name(), isz, self.devicePixelRatioF())
+        pm = icons.pixmap("home" if self.feed else "music", col.name(), isz, self.devicePixelRatioF())
         p.drawPixmap(QPointF(26 + self.text_w + 6, (self.height() - isz) / 2), pm)
-        p.drawPixmap(QRectF(0, 2, 20, 20), logo_pixmap(int(20 * self.devicePixelRatioF())), QRectF(0, 0, int(20 * self.devicePixelRatioF()), int(20 * self.devicePixelRatioF())))
+        dpr = self.devicePixelRatioF()
+        p.drawPixmap(QRectF(0, 2, 20, 20), logo_pixmap(int(20 * dpr)), QRectF(0, 0, int(20 * dpr), int(20 * dpr)))
         fm = QFontMetrics(self.font())
         y = (self.height() + fm.ascent() - fm.descent()) / 2
         path = QPainterPath()
         path.addText(QPointF(26, y), self.font(), "YUKITUBE")
-        if self._hover:
-            p.setOpacity(0.8)
+        alpha = 0.8 if self._hover else 1.0
+        if mix < 1:
+            p.setOpacity(alpha * (1 - mix))
+            self._paint_music(p, path)
+        if mix > 0:
+            p.setOpacity(alpha * mix)
+            self._paint_feed(p, path)
+
+    def _gradient(self, stops):
+        g = QLinearGradient(26, 0, 26 + self.text_w, 0)
+        for at, c in stops:
+            g.setColorAt(at, QColor(c))
+        return g
+
+    def _paint_feed(self, p, path):
+        c0, c1, c2 = self._feed_colors()
+        if classic():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(BEVEL_DARK))
+            p.drawPath(path.translated(1, 1))
+        elif not flat():
+            p.setPen(QPen(qcolor(c0, 0.35), 3))  # the neon glow, red
+            p.drawPath(path)
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._gradient(((0, c0), (0.5, c1), (1, c2))))
+        p.drawPath(path)
+
+    def _paint_music(self, p, path):
         if classic():
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(BEVEL_DARK))
@@ -1246,6 +1306,235 @@ class RecTile(QWidget):
         p.drawText(QPointF(1, self.TH + 2 + fm.ascent()), fm.elidedText(self.d.get("title", ""), Qt.ElideRight, self.TW - 2))
 
 
+class FeedCard(QWidget):
+    """One video of the YouTube feed, as YouTube's app shows it: a big
+    thumbnail with its length, the title (two lines) and the channel under it."""
+    GAP = 6
+    activated = Signal(dict)
+    menu_requested = Signal(dict, QPoint)
+
+    def __init__(self, win, d, parent=None):
+        super().__init__(parent)
+        self.win = win
+        self.d = d
+        self._hover = False
+        self._asked = False
+        self.f_title = QFont(FONT_UI, 10)
+        self.f_title.setWeight(QFont.DemiBold)
+        self.f_meta = QFont(FONT_UI, 8)
+        self.f_dur = QFont(FONT_MONO, 8)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setCursor(Qt.PointingHandCursor)
+        tip = d.get("title", "")
+        if d.get("channel"):
+            tip += "\n" + d["channel"]
+        self.setToolTip(tip)
+
+    def _text_h(self):
+        return (2 * QFontMetrics(self.f_title).lineSpacing() + QFontMetrics(self.f_meta).height()
+                + 2 * self.GAP)
+
+    def height_for(self, w):
+        return round(w * 9 / 16) + self._text_h()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+
+    def mousePressEvent(self, e):
+        e.accept()  # not passed on: it would start moving the window
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.activated.emit(self.d)
+        elif e.button() == Qt.MiddleButton:
+            self.win.open_in_browser(self.d)
+
+    def contextMenuEvent(self, e):
+        self.menu_requested.emit(self.d, e.globalPos())
+
+    def _lines(self, text, fm, w):
+        """The title on at most two lines, the second one elided."""
+        words = text.split()
+        first = ""
+        while words and fm.horizontalAdvance((first + " " + words[0]).strip()) <= w:
+            first = (first + " " + words.pop(0)).strip()
+        if not first:  # one long word
+            return [fm.elidedText(text, Qt.ElideRight, w)]
+        rest = " ".join(words)
+        return [first, fm.elidedText(rest, Qt.ElideRight, w)] if rest else [first]
+
+    def paintEvent(self, e):
+        vid = self.d.get("id", "")
+        pm = self.win.thumbs_big.get(vid)
+        if pm is None and not self._asked:
+            # asked once it is in sight: the feed can be long
+            self._asked = True
+            self.win.request_thumb(vid, lambda *_: self.update(), big=True)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        w = self.width()
+        tr = QRectF(1, 1, w - 2, round(w * 9 / 16) - 2)
+        rad = 1 if classic() else (6 if flat() else 10)
+        path = QPainterPath()
+        path.addRoundedRect(tr, rad, rad)
+        p.save()
+        p.setClipPath(path)
+        if pm is None:
+            pm = self.win.thumbs.get(vid)  # the small one, until the big one comes
+        if pm:
+            sc = max(tr.width() / pm.width(), tr.height() / pm.height())
+            sw, sh = pm.width() * sc, pm.height() * sc
+            p.drawPixmap(QRectF(tr.center().x() - sw / 2, tr.center().y() - sh / 2, sw, sh), pm, QRectF(pm.rect()))
+        else:
+            p.fillRect(tr, QColor(28, 28, 38) if classic() else (QColor(SHADE) if flat() else QColor(30, 6, 60, 200)))
+        if self._hover:
+            p.fillRect(tr, QColor(255, 255, 255, 22))
+        dur = self.d.get("duration", "")
+        if dur:
+            p.setFont(self.f_dur)
+            fm = QFontMetrics(self.f_dur)
+            dw = fm.horizontalAdvance(dur) + 10
+            dh = fm.height() + 4
+            dr = QRectF(tr.right() - dw - 8, tr.bottom() - dh - 8, dw, dh)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(10, 0, 25, 215))
+            p.drawRoundedRect(dr, 3, 3)
+            p.setPen(QColor(YELLOW if dur == "LIVE" else "#ffffff"))
+            p.drawText(dr, Qt.AlignCenter, dur)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        if classic():
+            p.setPen(QPen(QColor(CYAN if self._hover else "#3a3a4a"), 1))
+        elif flat():
+            p.setPen(QPen(QColor(PINK) if self._hover else QColor(LINE), 1.2 if self._hover else 1))
+        else:
+            p.setPen(QPen(qcolor(CYAN, 0.9) if self._hover else qcolor(PINK, 0.45), 1.2))
+        p.drawPath(path)
+        # the title and, under it, the channel and the views
+        y = tr.bottom() + self.GAP
+        p.setFont(self.f_title)
+        fm = QFontMetrics(self.f_title)
+        p.setPen(QColor((PINK if flat() else CYAN) if self._hover else TEXT))
+        for line in self._lines(self.d.get("title", ""), fm, w - 4):
+            p.drawText(QPointF(2, y + fm.ascent()), line)
+            y += fm.lineSpacing()
+        meta = " · ".join(x for x in (self.d.get("channel", ""), self.d.get("views", "")) if x)
+        if meta:
+            p.setFont(self.f_meta)
+            fm = QFontMetrics(self.f_meta)
+            p.setPen(QColor(MUTED))
+            p.drawText(QPointF(2, y + self.GAP / 2 + fm.ascent()), fm.elidedText(meta, Qt.ElideRight, w - 4))
+
+
+class FeedList(QScrollArea):
+    """The YouTube feed in the feed mode: big cards in one column, scrolled
+    down like YouTube's app; more come by themselves near the end."""
+    want_more = Signal()
+    activated = Signal(dict)
+    menu_requested = Signal(dict, QPoint)
+
+    def __init__(self, win, parent=None):
+        super().__init__(parent)
+        self.win = win
+        self.loading = False
+        self.at_end = False
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.viewport().setAutoFillBackground(False)
+        self.body = QWidget()
+        self.body.setAutoFillBackground(False)
+        self.col = QVBoxLayout(self.body)
+        self.col.setContentsMargins(0, 2, 8, 6)
+        self.col.setSpacing(16)
+        self.more = QLabel("")
+        self.more.setObjectName("hint")
+        self.more.setFont(QFont(FONT_UI, 8))
+        self.more.setAlignment(Qt.AlignCenter)
+        self.more.setFixedHeight(28)
+        self.col.addWidget(self.more)
+        self.col.addStretch(1)
+        self.setWidget(self.body)
+        self.verticalScrollBar().setSingleStep(24)
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self._check())
+        self.verticalScrollBar().rangeChanged.connect(lambda *_: QTimer.singleShot(0, self._check))
+
+    def cards(self):
+        return [self.col.itemAt(i).widget() for i in range(self.col.count())
+                if isinstance(self.col.itemAt(i).widget(), FeedCard)]
+
+    def set_items(self, items):
+        for c in self.cards():
+            c.setParent(None)
+            c.deleteLater()
+        self.at_end = False
+        self.loading = False
+        self.add_items(items)
+        self.verticalScrollBar().setValue(0)
+
+    def add_items(self, items):
+        at = self.col.indexOf(self.more)
+        for d in items:
+            c = FeedCard(self.win, d)
+            c.activated.connect(self.activated)
+            c.menu_requested.connect(self.menu_requested)
+            self.col.insertWidget(at, c)
+            at += 1
+        self._size_cards()
+        self._show_more()
+
+    def _size_cards(self):
+        """Each card as tall as its width asks for (a scroll area's layout
+        does not ask the widgets for that itself)."""
+        m = self.col.contentsMargins()
+        w = self.viewport().width() - m.left() - m.right()
+        if w <= 0:
+            return
+        for c in self.cards():
+            h = c.height_for(w)
+            if c.height() != h or c.minimumHeight() != h:
+                c.setFixedHeight(h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._size_cards()
+
+    def set_loading(self, on):
+        self.loading = on
+        self._show_more()
+
+    def set_end(self):
+        self.at_end = True
+        self.loading = False
+        self._show_more()
+
+    def _show_more(self):
+        self.more.setText(T("feed_loading_more") if self.loading else (T("feed_end") if self.at_end else ""))
+
+    def _check(self):
+        """Near the end (or all in sight): the next videos."""
+        sb = self.verticalScrollBar()
+        if self.loading or self.at_end or not self.isVisible() or not self.cards():
+            return
+        if sb.maximum() - sb.value() < self.viewport().height():
+            self.want_more.emit()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._check)
+
+    def wheelEvent(self, e):
+        super().wheelEvent(e)
+        e.accept()  # at the ends too: the window's own wheel sets the volume
+
+
 class NextLine(QWidget):
     """"Up next: …" under the channel; a click plays it now."""
     clicked = Signal()
@@ -1406,7 +1695,13 @@ class VideoView(QWidget):
         else:
             p.setPen(QColor("#9a9ab0"))
             p.setFont(QFont(FONT_UI, 10))
-            p.drawText(r, Qt.AlignCenter, T("tv_waiting") if self.win.cur_key else T("tv_no_tab"))
+            if not self.win.cur_key:
+                msg = T("tv_no_tab")
+            elif self.win.feed_mode and not self.win.cur_state.get("hasVideo"):
+                msg = T("feed_pick")
+            else:
+                msg = T("tv_waiting")
+            p.drawText(r.adjusted(20, 0, -20, 0), Qt.AlignCenter | Qt.TextWordWrap, msg)
         # the video quality button
         qr = self.q_rect()
         p.setPen(Qt.NoPen)
@@ -1516,28 +1811,60 @@ class RecsStrip(QWidget):
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setFixedHeight(self.tiles[0].height())
         lay.addWidget(self.status)
+        # the feed mode: the YouTube feed, scrolled down
+        self.feed = FeedList(win)
+        self.feed.hide()
+        lay.addWidget(self.feed)
         self.set_status(T("recs_loading"))
+
+    def _feed_mode(self):
+        return getattr(self.win, "feed_mode", False)
+
+    def set_feed_height(self, h):
+        """The feed's height (the window fits the screen); the status
+        takes that room too while there is no feed, so the window keeps its
+        size."""
+        self.feed.setFixedHeight(h)
+        self.status.setFixedHeight(h if self._feed_mode() else self.tiles[0].height())
 
     def set_status(self, text):
         self.status.setText(text)
         self.status.setVisible(True)
         self.tiles_w.setVisible(False)
+        self.feed.setVisible(False)
 
     def set_items(self, items, source):
         self.items = items
         self.page = 0
         self.source.setText("· " + source if source else "")
+        if self._feed_mode():
+            self.feed.set_items(items)
         self._show()
 
+    def add_items(self, items):
+        """The feed's next videos, at its end."""
+        self.items = self.items + items
+        self.feed.add_items(items)
+
     def next_page(self):
-        """True while there are more pages; False after the last one."""
-        if (self.page + 1) * self.COUNT >= len(self.items):
+        """True while there are more pages; False after the last one (and
+        always in the feed mode: it scrolls, the button loads it again)."""
+        if self._feed_mode() or (self.page + 1) * self.COUNT >= len(self.items):
             return False
         self.page += 1
         self._show()
         return True
 
     def _show(self):
+        if self._feed_mode():
+            if not self.items:
+                self.set_status(T("recs_empty"))
+                return
+            self.status.setVisible(False)
+            self.tiles_w.setVisible(False)
+            self.feed.setVisible(True)
+            return
+        self.feed.setVisible(False)
         chunk = self.items[self.page * self.COUNT:(self.page + 1) * self.COUNT]
         if not chunk:
             self.set_status(T("recs_empty"))
@@ -1868,6 +2195,7 @@ class Player(QWidget):
         self.hold_vol_until = 0
         self.search_req = 0
         self.thumbs = {}
+        self.thumbs_big = {}  # the feed's cards
         self._thumb_wait = {}
         self.avatars = {}      # url -> QPixmap (null while it loads)
         self.grid_phase = 0.0
@@ -1903,6 +2231,8 @@ class Player(QWidget):
         self.recs_loaded_at = 0.0
         self._recs_vid = None
         self._recs_done = True
+        self.feed_next = ""      # the token for the feed's next videos
+        self.feed_more_req = 0
         self._heard_vid = None
         self._heard_done = False
         # playlists
@@ -2143,6 +2473,9 @@ class Player(QWidget):
         for t in self.recs.tiles:
             t.activated.connect(self.play_rec)
             t.menu_requested.connect(self.rec_menu)
+        self.recs.feed.activated.connect(self.play_rec)
+        self.recs.feed.menu_requested.connect(self.rec_menu)
+        self.recs.feed.want_more.connect(self.feed_more)
         root.addWidget(self.recs)
 
         # queue panel: what plays next
@@ -2670,6 +3003,24 @@ class Player(QWidget):
         """The window's size is fixed: the player, plus the results while the
         search is open."""
         lay = self.layout()
+        # the recommendations' own layout too: shown or hidden inside it
+        # (the status, the feed) is not seen by the window's otherwise
+        self.recs.layout().invalidate()
+        self.recs.layout().activate()
+        lay.invalidate()
+        lay.activate()
+        if self.feed_mode and self.recs.isVisible():
+            # the feed takes what the screen has left, within reason
+            # (the fixed heights: the widgets' geometry is not updated yet)
+            fh = (self.recs.feed if self.recs.feed.isVisible() else self.recs.status).minimumHeight()
+            rest = lay.totalMinimumSize().height() - fh
+            scr = self.screen() or QGuiApplication.primaryScreen()
+            avail = scr.availableGeometry().height() if scr else 900
+            self.recs.set_feed_height(max(240, min(760, avail - rest - 40)))
+        else:
+            self.recs.set_feed_height(self.recs.feed.minimumHeight())
+        self.recs.layout().invalidate()
+        self.recs.layout().activate()
         lay.invalidate()
         lay.activate()
         self.setFixedSize(WIDTH + 2 * self.PANEL_MARGIN, lay.totalMinimumSize().height())
@@ -2734,8 +3085,11 @@ class Player(QWidget):
 
     def _apply_mini(self):
         ctl = self._controls_on()
-        self.info_w.setVisible(ctl and not self.mini)
-        self.mini_title.setVisible(ctl and self.mini)
+        # The feed mode watching a video: one line of title under the
+        # picture (as YouTube's app), so the feed still has room below.
+        compact = self.mini or (self.feed_mode and self.tv_on)
+        self.info_w.setVisible(ctl and not compact)
+        self.mini_title.setVisible(ctl and compact)
         self.seek_w.setVisible(ctl)
         self.ctl_w.setVisible(ctl)
         self.btn_mini.set_icon("expand" if self.mini else "collapse")
@@ -3378,30 +3732,39 @@ class Player(QWidget):
         self.search_status.setText(T("results_for", n=len(items), q=q, hint=hint))
 
     # ---------------------------------------------------------- thumbnails
-    def request_thumb(self, vid, cb=None):
+    def request_thumb(self, vid, cb=None, big=False):
+        """A video's thumbnail: 320x180, or (big) 480 wide for the feed's
+        cards."""
         if not vid:
             return
-        if vid in self.thumbs:
+        cache = self.thumbs_big if big else self.thumbs
+        if vid in cache:
             if cb:
-                cb(self.thumbs[vid])
+                cb(cache[vid])
             return
-        if vid in self._thumb_wait:
+        key = ("big:" if big else "") + vid
+        if key in self._thumb_wait:
             if cb:
-                self._thumb_wait[vid].append(cb)
+                self._thumb_wait[key].append(cb)
             return
-        self._thumb_wait[vid] = [cb] if cb else []
-        rep = self.net.get(QNetworkRequest(QUrl(f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg")))
-        rep.finished.connect(lambda: self._on_thumb(rep, vid))
+        self._thumb_wait[key] = [cb] if cb else []
+        name = "hqdefault" if big else "mqdefault"
+        rep = self.net.get(QNetworkRequest(QUrl(f"https://i.ytimg.com/vi/{vid}/{name}.jpg")))
+        rep.finished.connect(lambda: self._on_thumb(rep, vid, big))
 
-    def _on_thumb(self, rep, vid):
+    def _on_thumb(self, rep, vid, big=False):
         rep.deleteLater()
         pm = QPixmap()
         if rep.error() == QNetworkReply.NoError:
             pm.loadFromData(bytes(rep.readAll().data()))
-        cbs = self._thumb_wait.pop(vid, [])
+        cbs = self._thumb_wait.pop(("big:" if big else "") + vid, [])
         if pm.isNull():
             return
-        self.thumbs[vid] = pm
+        if big and pm.height() and pm.width() / pm.height() < 1.5:
+            # hqdefault is 4:3 with black bands above and below: the picture
+            h = round(pm.width() * 9 / 16)
+            pm = pm.copy(0, (pm.height() - h) // 2, pm.width(), h)
+        (self.thumbs_big if big else self.thumbs)[vid] = pm
         for cb in cbs:
             cb(pm)
 
@@ -3583,6 +3946,8 @@ class Player(QWidget):
             self.recs.set_status(T("recs_loading"))
         key, tab = self._youtube_tab()
         if self.feed_mode:
+            self.feed_next = ""
+            self.feed_more_req += 1  # what was asked for the old feed is not wanted
             if tab:
                 self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "feed", "reqId": req,
                                            "value": {"seeds": self.history.seeds(3)}})
@@ -3602,6 +3967,9 @@ class Player(QWidget):
         self._recs_local(req)
 
     def on_agent_recs(self, msg):
+        if msg.get("kind") == "feedMore":
+            self._on_feed_more(msg)
+            return
         req = msg.get("reqId")
         if req != self.recs_req or self._recs_done:
             return
@@ -3610,6 +3978,7 @@ class Player(QWidget):
         items = [it for it in msg.get("items") or [] if it.get("id") != cur]
         if msg.get("kind") == "feed":
             if items:
+                self.feed_next = msg.get("next") or ""
                 self.recs.set_items(items, T("feed_source"))
                 self._fit()
             else:
@@ -3701,6 +4070,65 @@ class Player(QWidget):
             rep = self.net.get(self._yt_request(f"https://www.youtube.com/watch?v={seed}&hl=en"))
             rep.finished.connect(lambda rep=rep, seed=seed: done(rep, seed))
 
+    def feed_more(self):
+        """The feed was scrolled near its end: its next videos — YouTube's
+        next rows, or what it suggests next to the last ones shown."""
+        feed = self.recs.feed
+        if not self.feed_mode or feed.loading or feed.at_end or not self.recs.items:
+            return
+        self.feed_more_req += 1
+        req = self.feed_more_req
+        feed.set_loading(True)
+        seeds = [d["id"] for d in self.recs.items[-3:] if d.get("id")]
+        seen = [d["id"] for d in self.recs.items if d.get("id")][-300:]
+        key, tab = self._youtube_tab()
+        if tab:
+            self.ws.send(tab["conn"], {"type": "cmd", "tab": key, "action": "feedMore", "reqId": req,
+                                       "value": {"token": self.feed_next, "seeds": seeds, "seen": seen}})
+            QTimer.singleShot(30000, lambda: self._feed_more_failed(req))
+            return
+        got = {}
+
+        def done(rep, seed):
+            rep.deleteLater()
+            items = []
+            if rep.error() == QNetworkReply.NoError:
+                try:
+                    items = ytsearch.parse_videos(bytes(rep.readAll().data()).decode("utf-8", "replace"), 25)
+                except Exception:  # noqa: BLE001 — a page YouTube changed: nothing from it
+                    items = []
+            got[seed] = items
+            if len(got) == len(seeds):
+                self._on_feed_more({"reqId": req, "next": "",
+                                    "items": recommend.merge([got[s] for s in seeds], exclude=seen, limit=40)})
+
+        for seed in seeds:
+            rep = self.net.get(self._yt_request(f"https://www.youtube.com/watch?v={seed}&hl=en"))
+            rep.finished.connect(lambda rep=rep, seed=seed: done(rep, seed))
+
+    def _on_feed_more(self, msg):
+        if msg.get("reqId") != self.feed_more_req or not self.feed_mode:
+            return
+        self.feed_more_req += 1  # answered: a late timeout does nothing
+        have = {d.get("id") for d in self.recs.items}
+        have.add(self.cur_state.get("id"))
+        items = []
+        for d in msg.get("items") or []:
+            if d.get("id") and d["id"] not in have:
+                have.add(d["id"])
+                items.append(d)
+        self.feed_next = msg.get("next") or ""
+        if items:
+            self.recs.add_items(items)
+            self.recs.feed.set_loading(False)
+        else:
+            self.recs.feed.set_end()
+
+    def _feed_more_failed(self, req):
+        if req == self.feed_more_req:
+            self.feed_more_req += 1
+            self.recs.feed.set_loading(False)
+
     def toggle_feed(self):
         """The logo: music only <-> all of YouTube (the home feed)."""
         self.feed_mode = not self.feed_mode
@@ -3712,11 +4140,14 @@ class Player(QWidget):
         self.recs_key = None  # loaded below, not twice
         self._seen_vid = self.cur_state.get("id")
         if self.feed_mode:
-            # The video loaded is watched now: video mode and its controls.
-            # Without one, the controls come with the first video opened.
+            # Video mode, always. The video loaded is watched now, with its
+            # controls; without one, the picture waits for a video from the
+            # feed and the controls come with it.
             self.feed_ctl = False
             if self.cur_state.get("hasVideo"):
                 self._feed_video()
+            elif not self.tv_on:
+                self.btn_tv.setChecked(True)  # -> toggle_tv
         elif self.tv_on:
             # Music: only the sound.
             self.btn_tv.setChecked(False)  # -> toggle_tv
@@ -3761,7 +4192,7 @@ class Player(QWidget):
         self.settings.setValue("tv", self.tv_on)
         self.ws.want_frames = self.tv_on
         self.video.setVisible(self.tv_on)
-        self._fit()
+        self._apply_mini()
         if self.tv_on:
             self.video.set_frame(None)
             self._ask_video()
