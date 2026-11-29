@@ -137,11 +137,13 @@ class WsServer(QObject):
         del c.buf[: end + 4 + n]
         if lines[0].startswith("OPTIONS") or hdr.get("x-yukitube") != "1":
             return self._http_reply(c, 403, {})
-        # POST /yt/frame: a video frame (base64 JPEG) from the tab in X-Tab.
+        # POST /yt/frame: a video frame (the JPEG, or base64 text) from the
+        # tab in X-Tab. "bad": it was neither (the bridge then sends base64).
         if lines[0].startswith("POST /yt/frame "):
-            if self.want_frames and body:
+            bad = not (body[:2] == b"\xff\xd8" or body[:4] == b"/9j/")
+            if self.want_frames and body and not bad:
                 self.frame.emit(hdr.get("x-tab", ""), body)
-            return self._http_reply(c, 200, {"more": self.want_frames})
+            return self._http_reply(c, 200, {"more": self.want_frames, "bad": bad})
         # POST /yt/open {arg}: YukiTube launched again while the remote runs.
         if lines[0].startswith("POST /yt/open "):
             try:

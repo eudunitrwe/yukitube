@@ -50,8 +50,7 @@
         return;
       }
       if (!gmx) { done(false); return; }
-      if (typeof jpeg !== "string") {
-        // over HTTP the frame goes as base64 text
+      if (b64Frames && typeof jpeg !== "string") {
         const r = new FileReader();
         r.onload = () => { const u = String(r.result || ""); postFrame(u.slice(u.indexOf(",") + 1), done); };
         r.onerror = () => done(true);
@@ -60,14 +59,24 @@
       }
       postFrame(jpeg, done);
     });
+    // a manager that cannot send a Blob: base64 text from then on
+    let b64Frames = false;
+    // Over HTTP: the JPEG itself as the body (a Blob; base64 text from an
+    // older agent), the remote tells whether it still wants frames.
     function postFrame(jpeg, done) {
       gmx({
         method: "POST",
         url: URL_FRAME,
-        headers: { "Content-Type": "text/plain", "X-YukiTube": "1", "X-Tab": key },
+        headers: { "Content-Type": typeof jpeg === "string" ? "text/plain" : "image/jpeg", "X-YukiTube": "1",
+                   "X-Tab": key },
         data: jpeg,
         timeout: 4000,
-        onload: (r) => { let j = null; try { j = JSON.parse(r.responseText); } catch (e) {} done(!j || j.more !== false); },
+        onload: (r) => {
+          let j = null;
+          try { j = JSON.parse(r.responseText); } catch (e) {}
+          if (j && j.bad && typeof jpeg !== "string") b64Frames = true;
+          done(!j || j.more !== false);
+        },
         onerror: () => done(true),
         ontimeout: () => done(true),
       });
