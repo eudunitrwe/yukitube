@@ -1,0 +1,179 @@
+# A release, built and published by itself when a tag vX.Y.Z is pushed:
+#
+#   1. pkgbuild/PKGBUILD's pkgver is X.Y.Z (the remote's VERSION too), and
+#      release-notes/vX.Y.Z.md has the release's text.
+#   2. git tag vX.Y.Z && git push origin vX.Y.Z
+#
+# The Linux files, the Arch package, the Android app and the Windows files
+# are built side by side; the release is created only once all are there
+# (with their SHA256SUMS), so the updater never sees half a release. A run
+# that failed can be started again from Actions → Release → Run workflow.
+#
+# Settings → Secrets and variables → Actions:
+#   ANDROID_KEYSTORE_BASE64   the app's signing key (.jks), base64; updates
+#                             install only when signed with the same key
+#   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#   and for signed Windows files, those in windows.yml (SignPath).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release again (e.g. v0.6.6)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - id: v
+        run: |
+          version=$(sed -n 's/^pkgver=//p' pkgbuild/PKGBUILD)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if [[ $TAG != "v$version" ]]; then
+            echo "::error::The tag $TAG is not pkgbuild/PKGBUILD's version (v$version)"
+            exit 1
+          fi
+          if ! grep -q "^VERSION = \"$version\"" remote/app/yukitube_remote.py; then
+            echo "::error::remote/app/yukitube_remote.py's VERSION is not $version"
+            exit 1
+          fi
+          if [[ ! -s release-notes/$TAG.md ]]; then
+            echo "::error::No release-notes/$TAG.md"
+            exit 1
+          fi
+
+  linux:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: astral-sh/setup-uv@v7
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap libarchive-tools
+          # The Arch container runs without root, in a user namespace, which
+          # Ubuntu's AppArmor forbids by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build
+        run: bin/dist --no-windows --no-android
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux-files
+          path: |
+            dist/*.tar.xz
+            dist/*.pkg.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z $KEYSTORE ]]; then
+            echo "::error::No ANDROID_KEYSTORE_BASE64 secret: the app cannot be signed"
+            exit 1
+          fi
+          keys=$RUNNER_TEMP/keys
+          mkdir -p "$keys"
+          echo "$KEYSTORE" | base64 -d >"$keys/yukitube.jks"
+          {
+            echo "storeFile=$keys/yukitube.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } >"$keys/yukitube.properties"
+          echo "YUKITUBE_KEYSTORE_PROPS=$keys/yukitube.properties" >>"$GITHUB_ENV"
+      - name: Build
+        run: android/make-apk
+      - name: Forget the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android-files
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    needs: check
+    uses: ./.github/workflows/windows.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+    secrets: inherit
+
+  release:
+    needs: [check, linux, android, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: "*-files"
+          path: files
+          merge-multiple: true
+      - name: SHA256SUMS
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cd files
+          ls -l
+          for f in "yukitube-$VERSION-linux-x86_64.tar.xz" "yukitube-$VERSION-1-any.pkg.tar.zst" \
+                   "yukitube-$VERSION-windows-x64.zip" "yukitube-$VERSION-windows-x64-setup.exe" \
+                   "yukitube-$VERSION-android.apk"; do
+            [[ -s $f ]] || { echo "::error::Missing $f"; exit 1; }
+          done
+          sha256sum yukitube-"$VERSION"-* >"yukitube-$VERSION-SHA256SUMS"
+          cat "yukitube-$VERSION-SHA256SUMS"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Run again: the files are replaced, the text too.
+            gh release edit "$TAG" --title "YukiTube $VERSION" --notes-file "release-notes/$TAG.md"
+            gh release upload "$TAG" files/* --clobber
+          else
+            gh release create "$TAG" files/* --verify-tag --title "YukiTube $VERSION" \
+              --notes-file "release-notes/$TAG.md"
+          fi

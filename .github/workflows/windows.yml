@@ -1,14 +1,13 @@
 # Builds the Windows release files and signs them through SignPath
 # (free code signing for open source, certificate by SignPath Foundation).
 #
-# A release:
-#   1. bin/dist --no-windows, at home: the Linux and Android files.
-#   2. On GitHub, a new release vX.Y.Z with those files, saved as a DRAFT.
-#   3. Actions → "Windows (signed)" → Run workflow, with tag vX.Y.Z.
-#      Approve the two signing requests on app.signpath.io when asked
-#      (YukiTube.exe + Uninstall.exe first, then the setup .exe).
-#   4. The workflow adds the signed .zip and setup .exe to the release and
-#      rewrites its SHA256SUMS. Then publish the release.
+# release.yml runs it for every release. When signing is on, approve the two
+# signing requests on app.signpath.io when asked (YukiTube.exe +
+# Uninstall.exe first, then the setup .exe).
+#
+# Run by hand (Actions → "Windows (signed)" → Run workflow) it builds the
+# Windows files alone; with a tag, it also puts them in that release and
+# rewrites its SHA256SUMS (to re-sign a release that went out unsigned).
 #
 # Settings → Secrets and variables → Actions:
 #   secret   SIGNPATH_API_TOKEN
@@ -20,6 +19,13 @@
 name: Windows (signed)
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "What to build (release.yml: the tag)"
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
     inputs:
       tag:
@@ -30,9 +36,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: windows-${{ inputs.tag || github.ref }}
-
 env:
   SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
@@ -42,6 +45,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       - uses: actions/setup-go@v6
         with:
@@ -59,7 +64,7 @@ jobs:
       - name: Version
         id: version
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
         run: |
           version=$(bin/dist-windows version)
           echo "version=$version" >>"$GITHUB_OUTPUT"
@@ -136,12 +141,12 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: yukitube-${{ steps.version.outputs.version }}-windows${{ env.SIGN != 'true' && '-unsigned' || '' }}
+          name: windows-files
           path: out/
           compression-level: 0
 
       - name: Add to the release, rewrite SHA256SUMS
-        if: env.SIGN == 'true' && inputs.tag != ''
+        if: github.event_name == 'workflow_dispatch' && env.SIGN == 'true' && inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}

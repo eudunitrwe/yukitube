@@ -12,9 +12,10 @@
 #                                            C:\Program Files (x86)\YukiTube
 #   yukitube-<version>-android.apk           the Android app (android/make-apk)
 #
-# bin/dist --no-windows leaves out the two Windows files: the released ones
-# are built and signed by GitHub Actions (.github/workflows/windows.yml),
-# which also rewrites the release's SHA256SUMS.
+# Releases are built by GitHub Actions (.github/workflows/release.yml) when
+# a tag vX.Y.Z is pushed; bin/dist is the same build at home. Parts can be
+# left out: --no-linux (the .tar.xz and the Arch package), --no-windows,
+# --no-android.
 #
 # Each carries the verified add-ons, so installing needs no download. Only
 # what YukiTube uses is kept, to keep the downloads small.
@@ -22,8 +23,15 @@
 # (NSIS 3; MAKENSIS can point to it).
 set -euo pipefail
 
-no_windows=false
-[[ ${1:-} == --no-windows ]] && no_windows=true
+no_linux=false no_windows=false no_android=false
+for a in "$@"; do
+  case $a in
+  --no-linux) no_linux=true ;;
+  --no-windows) no_windows=true ;;
+  --no-android) no_android=true ;;
+  *) echo "usage: $0 [--no-linux] [--no-windows] [--no-android]" >&2; exit 2 ;;
+  esac
+done
 
 work=
 # shellcheck source=bin/dist-common
@@ -34,9 +42,10 @@ work=$(mktemp -d -p "$cache" build.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$dist"
 
-stage_addons
+$no_linux && $no_windows || stage_addons
 
 # ------------------------------------------------------------------ Linux
+if ! $no_linux; then
 echo "==> linux: remote (PyInstaller)"
 venv=$cache/venv
 [[ -x $venv/bin/python ]] || uv venv -q --python 3.12 "$venv"
@@ -81,6 +90,7 @@ cp -r "$rbin" "$linux/share/remote"
 cp "$root/pkgbuild/yukitube.desktop" "$root/pkgbuild/yukitube.svg" "$root/LICENSE" "$linux/"
 cp "$root/dist-docs/linux/README.md" "$root/dist-docs/linux/INSTALARE.md" "$linux/"
 chmod +x "$linux/install.sh" "$linux/bin/yukitube"
+fi
 
 # ---------------------------------------------------------------- Windows
 $no_windows || build_windows_folder "$work/YukiTube"
@@ -92,18 +102,23 @@ pkg=$dist/yukitube-$version-1-any.pkg.tar.zst
 zip=$dist/yukitube-$version-windows-x64.zip
 exe=$dist/yukitube-$version-windows-x64-setup.exe
 rm -f "$txz" "$pkg" "$zip" "$exe"
-tar -C "$work" -cf - "yukitube-$version-linux-x86_64" | xz -9e -T0 >"$txz"
-cp "$root/pkgbuild/yukitube-$version-1-any.pkg.tar.zst" "$pkg"
+if ! $no_linux; then
+  tar -C "$work" -cf - "yukitube-$version-linux-x86_64" | xz -9e -T0 >"$txz"
+  cp "$root/pkgbuild/yukitube-$version-1-any.pkg.tar.zst" "$pkg"
+fi
 if ! $no_windows; then
   zip_windows_folder "$work/YukiTube" "$zip"
   build_windows_installer "$work/YukiTube" "$exe"
 fi
-echo "==> android"
 apk=$dist/yukitube-$version-android.apk
-"$root/android/make-apk"
-built=("$txz" "$pkg")
+if ! $no_android; then
+  echo "==> android"
+  "$root/android/make-apk"
+fi
+built=()
+$no_linux || built+=("$txz" "$pkg")
 $no_windows || built+=("$zip" "$exe")
-built+=("$apk")
+$no_android || built+=("$apk")
 (cd "$dist" && sha256sum "${built[@]##*/}" >"yukitube-$version-SHA256SUMS")
 
 echo "Built:"

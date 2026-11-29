@@ -15,6 +15,16 @@ props=${YUKITUBE_KEYSTORE_PROPS:-$HOME/.android-keys/yukitube.properties}
 [[ -f $props ]] || { echo "no signing key: $props" >&2; exit 1; }
 [[ -f $here/local.properties ]] || echo "sdk.dir=$ANDROID_HOME" >"$here/local.properties"
 version=$(sed -n 's/^pkgver=//p' "$root/pkgbuild/PKGBUILD")
+# uBlock Origin goes into the app; the PKGBUILD's makepkg leaves it in
+# pkgbuild/, and without that it is fetched (the same pinned file).
+if ! compgen -G "$root/pkgbuild/ublock-origin-*.xpi" >/dev/null; then
+  IFS=$'\t' read -r _ _ url sha < <(grep '^uBlock Origin'$'\t' "$root/share/addons.tsv")
+  ver=${url##*ublock_origin-}
+  xpi=$root/pkgbuild/ublock-origin-${ver%.xpi}.xpi
+  curl -fsSL --max-time 600 -o "$xpi.part" "$url"
+  echo "$sha  $xpi.part" | sha256sum --quiet -c -
+  mv "$xpi.part" "$xpi"
+fi
 (cd "$here" && ./gradlew --console=plain -q clean assembleRelease)
 mkdir -p "$root/dist"
 out=$root/dist/yukitube-$version-android.apk
