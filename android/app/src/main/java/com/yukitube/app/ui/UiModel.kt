@@ -68,6 +68,8 @@ class UiModel(private val engine: Engine) {
     var saveFor = ""
     /** Videos known (from the save menu) to be in one of the playlists. */
     var savedIds by mutableStateOf(setOf<String>())
+    /** The history menu: null while closed; the account's watch history. */
+    var historyMenu by mutableStateOf<Load<List<Item>>?>(null)
     var note by mutableStateOf<Note?>(null)
 
     var update by mutableStateOf<Updater.Info?>(null)
@@ -260,6 +262,18 @@ class UiModel(private val engine: Engine) {
                 val items = Item.list(r.optJSONArray("items"))
                 if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
             } catch (e: Throwable) { Load.Failed(err(e)) }
+        }
+    }
+
+    fun openHistory() {
+        historyMenu = Load.Loading
+        scope.launch {
+            val got: Load<List<Item>> = try {
+                val r = engine.request("history", JSONObject(), 30000)
+                val items = Item.list(r.optJSONArray("items")).filter { it.id.isNotEmpty() }
+                if (items.isEmpty() && failed(r) != null) Load.Failed(failed(r)!!) else Load.Done(items)
+            } catch (e: Throwable) { Load.Failed(err(e)) }
+            if (historyMenu != null) historyMenu = got
         }
     }
 

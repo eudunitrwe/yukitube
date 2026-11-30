@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Close
@@ -190,6 +191,7 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
     }
 
     SaveDialog(ui)
+    HistoryDialog(ui, engine, state.id)
     val ctx = LocalContext.current
     ui.note?.let { n ->
         val text = if (n.arg.isEmpty()) stringResource(n.res) else stringResource(n.res, n.arg)
@@ -543,6 +545,9 @@ private fun Controls(ui: UiModel, engine: Engine, state: PlayerState) {
             CtrlIcon(if (saved) Icons.AutoMirrored.Rounded.PlaylistAddCheck else Icons.AutoMirrored.Rounded.PlaylistAdd,
                 stringResource(R.string.save), saved) { ui.openSave(state.id) }
         }
+        if (state.loggedIn != false) {
+            CtrlIcon(Icons.Rounded.History, stringResource(R.string.history), false) { ui.openHistory() }
+        }
     }
 }
 
@@ -616,6 +621,41 @@ private fun SaveDialog(ui: UiModel) {
             } else {
                 TextButton(onClick = { ui.saveMenu = null }) { Text(stringResource(R.string.save_done), color = skin.accent) }
             }
+        },
+    )
+}
+
+/** The history menu: what the account watched lately; a tap plays it. */
+@Composable
+private fun HistoryDialog(ui: UiModel, engine: Engine, current: String) {
+    val load = ui.historyMenu ?: return
+    val skin = LocalSkin.current
+    AlertDialog(
+        onDismissRequest = { ui.historyMenu = null },
+        containerColor = skin.card,
+        title = { Text(stringResource(R.string.history), color = skin.text, fontSize = 18.sp) },
+        text = {
+            when (load) {
+                is Load.Idle, is Load.Loading -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = skin.accent)
+                }
+                is Load.Failed -> Text(
+                    if (load.msg == "signed out") stringResource(R.string.history_signin)
+                    else stringResource(R.string.history_failed, load.msg),
+                    color = skin.muted, fontSize = 14.sp,
+                )
+                is Load.Done -> {
+                    if (load.v.isEmpty()) Text(stringResource(R.string.history_none), color = skin.muted, fontSize = 14.sp)
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        itemsIndexed(load.v, key = { i, o -> "$i:${o.id}" }) { _, o ->
+                            ItemRow(o, o.id == current) { ui.historyMenu = null; engine.play(o) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { ui.historyMenu = null }) { Text(stringResource(R.string.save_done), color = skin.accent) }
         },
     )
 }

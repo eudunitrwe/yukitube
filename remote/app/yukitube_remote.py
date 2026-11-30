@@ -40,7 +40,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.12"
+VERSION = "0.6.13"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -2474,6 +2474,9 @@ class Player(QWidget):
         self.btn_save = IconButton("save", 24, 14, T("save_tip"))
         self.btn_save.clicked.connect(self.save_menu)
         chips.addWidget(self.btn_save)
+        self.btn_hist = IconButton("history", 24, 14, T("history_tip"))
+        self.btn_hist.clicked.connect(self.history_menu)
+        chips.addWidget(self.btn_hist)
         self.btn_speed = Chip("1.0×", T("speed_tip"))
         self.btn_speed.clicked.connect(self.speed_menu)
         chips.addWidget(self.btn_speed)
@@ -2770,7 +2773,7 @@ class Player(QWidget):
         """Puts every fixed text in the current language."""
         for w, key in ((self.btn_tab, "tab_chip_tip"), (self.btn_skin, "skin_tip"), (self.btn_search, "search_tip"),
                        (self.btn_menu, "menu"), (self.btn_minw, "minimize"), (self.btn_close, "close"),
-                       (self.btn_like, "like"), (self.btn_save, "save_tip"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
+                       (self.btn_like, "like"), (self.btn_save, "save_tip"), (self.btn_hist, "history_tip"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
                        (self.btn_loop, "loop_tip"), (self.btn_prev, "prev_tip"),
                        (self.btn_rew, "rew_tip"), (self.btn_fwd, "fwd_tip"), (self.btn_next, "next_tip"),
                        (self.btn_stop, "stop_tip"), (self.btn_vol, "mute_tip"), (self.btn_play, "play_tip"),
@@ -3463,6 +3466,8 @@ class Player(QWidget):
             self.on_save_lists(msg)
         elif t == "saved":
             self.on_saved(msg)
+        elif t == "history":
+            self.on_history(msg)
         elif t == "hello":
             self.refresh_ui()
         elif t == "alive" and not tab["state"]:
@@ -4436,6 +4441,63 @@ class Player(QWidget):
         on = bool(self.cur_state.get("id")) and getattr(self, "save_mark", "") == self.cur_state.get("id")
         self.btn_save.set_icon("saved" if on else "save")
 
+    # ------------------------------------------------------------- history
+    def history_menu(self):
+        """The history button: what the account watched on YouTube (signed
+        in), or what was played here; a click plays it."""
+        if self._signed_in() is False or not self.cur_key:
+            self._show_history(self._local_history(), local=True)
+            return
+        self.hist_req = getattr(self, "hist_req", 0) + 1
+        if self.cmd("history", None, {"reqId": self.hist_req}):
+            b = self.btn_hist
+            QToolTip.showText(b.mapToGlobal(QPoint(0, b.height())), T("history_loading"), b, b.rect(), 3500)
+            req = self.hist_req
+            QTimer.singleShot(15000, lambda: req == self.hist_req and
+                              self._show_history(self._local_history(), local=True))
+
+    def _local_history(self):
+        items = sorted(self.history.items.items(), key=lambda kv: kv[1].get("last", 0), reverse=True)
+        return [{"id": k, "title": e.get("title") or k, "channel": e.get("channel", "")} for k, e in items[:30]]
+
+    def on_history(self, msg):
+        if msg.get("reqId") != getattr(self, "hist_req", 0):
+            return
+        self.hist_req += 1  # answered: no timeout
+        QToolTip.hideText()
+        if msg.get("error") or not msg.get("items"):
+            self._show_history(self._local_history(), local=bool(msg.get("error")))
+            return
+        self._show_history(msg.get("items") or [], local=False)
+
+    def _show_history(self, items, local):
+        m = QMenu(self)
+        if local:
+            a = m.addAction(T("history_local"))
+            a.setEnabled(False)
+            m.addSeparator()
+        cur = self.cur_state.get("id")
+        fm = m.fontMetrics()
+        for d in items[:30]:
+            text = d.get("title") or d.get("id", "")
+            if d.get("channel"):
+                text += "  ·  " + d["channel"]
+            a = m.addAction(fm.elidedText(text, Qt.ElideRight, 420).replace("&", "&&"))
+            if d.get("id") == cur:
+                a.setCheckable(True)
+                a.setChecked(True)
+            a.triggered.connect(lambda _=False, d=d: self.play_result(d))
+        if not items:
+            a = m.addAction(T("history_none"))
+            a.setEnabled(False)
+        b = self.btn_hist
+        h = m.sizeHint().height()
+        pos = b.mapToGlobal(QPoint(0, b.height() + 2))
+        scr = self.screen() or QGuiApplication.primaryScreen()
+        if scr and pos.y() + h > scr.availableGeometry().bottom():
+            pos = b.mapToGlobal(QPoint(0, -h - 2))
+        m.exec(pos)
+
     # ---------------------------------------------------------- video mode
     def toggle_tv(self, on):
         """The video mode: the window grows and shows the video playing in
@@ -5009,6 +5071,8 @@ class Player(QWidget):
         self.btn_save.setVisible(self.btn_like.isVisibleTo(self.btn_like.parentWidget()) and
                                  st.get("host", "www.youtube.com") == "www.youtube.com")
         self._save_icon()
+        self.btn_hist.setVisible(connected)
+        self.btn_hist.setEnabled(connected)
         rate = st.get("rate", 1) or 1
         self.btn_speed.setText(f"{rate:g}×")
         self.btn_speed.setChecked(abs(rate - 1) > 0.01)

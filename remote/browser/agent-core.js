@@ -988,6 +988,18 @@ function createYukiAgent(send, sendFrame) {
     send({ type: "saved", reqId, id, list, add, title: val && val.title || "", error });
   }
 
+  // ------------------------------------------------------------- history
+  // The account's watch history (youtube.com/feed/history), newest first.
+  async function watchHistory(reqId) {
+    let items = [], error = "";
+    try {
+      if (isMusic) throw new Error("only from www.youtube.com");
+      if (!account().loggedIn) throw new Error("signed out");
+      items = videosIn(await browse({ browseId: "FEhistory" }), 40);
+    } catch (e) { error = String(e && e.message || e); }
+    send({ type: "history", reqId, items, error, loggedIn: account().loggedIn });
+  }
+
   // -------------------------------------------------------------- quality
   // The video quality the remote picked ("hd720", "large"…, or "auto"). It
   // holds for every video the page plays next; when a video does not have
@@ -1166,6 +1178,7 @@ function createYukiAgent(send, sendFrame) {
       case "openList": if (val && val.list) openList(val); break;
       case "saveLists": saveLists(msg.reqId, val); return;
       case "saveTo": saveTo(msg.reqId, val); return;
+      case "history": watchHistory(msg.reqId); return;
       case "video": videoMode(val); return;
       case "quality": setQuality(val && typeof val === "object" ? val.q : val, !!(val && val.later)); return;
       case "queue": queue(msg.reqId); return;
