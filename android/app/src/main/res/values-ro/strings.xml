@@ -72,6 +72,7 @@
     <string name="save_added">Salvat în %1$s</string>
     <string name="save_removed">Scos din %1$s</string>
     <string name="save_failed">Nu s-a putut salva: %1$s</string>
+    <string name="share">Distribuie</string>
     <string name="history">Istoric</string>
     <string name="history_signin">Conectează contul Google (👤) ca să vezi istoricul.</string>
     <string name="history_none">Încă n-ai văzut nimic</string>

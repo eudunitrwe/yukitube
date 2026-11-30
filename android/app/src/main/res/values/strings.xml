@@ -73,6 +73,7 @@
     <string name="save_added">Saved to %1$s</string>
     <string name="save_removed">Removed from %1$s</string>
     <string name="save_failed">Could not save: %1$s</string>
+    <string name="share">Share</string>
     <string name="history">History</string>
     <string name="history_signin">Sign in with Google (👤) to see your history.</string>
     <string name="history_none">Nothing watched yet</string>

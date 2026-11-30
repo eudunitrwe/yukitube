@@ -1,5 +1,6 @@
 package com.yukitube.app.ui
 
+import android.content.Intent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.derivedStateOf
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Close
@@ -548,6 +550,18 @@ private fun Controls(ui: UiModel, engine: Engine, state: PlayerState) {
         if (state.loggedIn != false) {
             CtrlIcon(Icons.Rounded.History, stringResource(R.string.history), false) { ui.openHistory() }
         }
+        if (state.id.isNotEmpty()) {
+            val ctx = LocalContext.current
+            val chooser = stringResource(R.string.share)
+            CtrlIcon(Icons.Rounded.Share, chooser, false, 24) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (state.title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, state.title)
+                    putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${state.id}")
+                }
+                ctx.startActivity(Intent.createChooser(send, chooser))
+            }
+        }
     }
 }
 
@@ -707,7 +721,7 @@ private fun Modifier.shadowGlow(skin: Skin, shape: androidx.compose.ui.graphics.
 @Composable
 private fun CtrlIcon(icon: ImageVector, desc: String, on: Boolean, size: Int = 26, onClick: () -> Unit) {
     val skin = LocalSkin.current
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, desc, tint = if (on) skin.accent else skin.text, modifier = Modifier.size(size.dp))
     }
 }
@@ -718,7 +732,7 @@ private fun SpeedChip(state: PlayerState, set: (Double) -> Unit) {
     val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
     val label = (if (state.rate % 1.0 == 0.0) state.rate.toInt().toString() else state.rate.toString()) + "×"
     Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable {
+        Modifier.size(42.dp).clip(CircleShape).clickable {
             val i = speeds.indexOfFirst { it >= state.rate - 0.01 }.let { if (it < 0) 2 else it }
             set(speeds[(i + 1) % speeds.size])
         },

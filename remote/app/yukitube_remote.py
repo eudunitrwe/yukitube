@@ -2488,6 +2488,9 @@ class Player(QWidget):
         self.btn_skip.clicked.connect(lambda: self.cmd("skipAd"))
         chips.addWidget(self.btn_skip)
         chips.addStretch(1)
+        self.btn_share = IconButton("share", 24, 14, T("share_tip"))
+        self.btn_share.clicked.connect(self.share_menu)
+        chips.addWidget(self.btn_share)
         col.addLayout(chips)
         info.addLayout(col, 1)
         self.info_w = QWidget()
@@ -2773,7 +2776,7 @@ class Player(QWidget):
         """Puts every fixed text in the current language."""
         for w, key in ((self.btn_tab, "tab_chip_tip"), (self.btn_skin, "skin_tip"), (self.btn_search, "search_tip"),
                        (self.btn_menu, "menu"), (self.btn_minw, "minimize"), (self.btn_close, "close"),
-                       (self.btn_like, "like"), (self.btn_save, "save_tip"), (self.btn_hist, "history_tip"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
+                       (self.btn_like, "like"), (self.btn_save, "save_tip"), (self.btn_hist, "history_tip"), (self.btn_share, "share_tip"), (self.btn_speed, "speed_tip"), (self.btn_skip, "skip_tip"),
                        (self.btn_loop, "loop_tip"), (self.btn_prev, "prev_tip"),
                        (self.btn_rew, "rew_tip"), (self.btn_fwd, "fwd_tip"), (self.btn_next, "next_tip"),
                        (self.btn_stop, "stop_tip"), (self.btn_vol, "mute_tip"), (self.btn_play, "play_tip"),
@@ -4441,6 +4444,34 @@ class Player(QWidget):
         on = bool(self.cur_state.get("id")) and getattr(self, "save_mark", "") == self.cur_state.get("id")
         self.btn_save.set_icon("saved" if on else "save")
 
+    # --------------------------------------------------------------- share
+    def share_menu(self):
+        """The share button: copy the video's link (or the link at the
+        current second), or open it in the browser."""
+        vid = self.cur_state.get("id")
+        if not vid:
+            return
+        url = f"https://youtu.be/{vid}"
+        t = int(self.cur_state.get("time") or 0)
+        b = self.btn_share
+        def copy(text):
+            QGuiApplication.clipboard().setText(text)
+            QToolTip.showText(b.mapToGlobal(QPoint(0, b.height())), T("share_copied"), b, b.rect(), 2000)
+        m = QMenu(self)
+        m.addAction(T("copy_link"), lambda: copy(url))
+        if t > 0:
+            m.addAction(T("share_at", t=fmt_time(t)), lambda: copy(f"{url}?t={t}"))
+        m.addSeparator()
+        m.addAction(T("share_browser"), lambda: QDesktopServices.openUrl(
+            QUrl(f"https://www.youtube.com/watch?v={vid}" + (f"&t={t}s" if t > 0 else ""))))
+        h = m.sizeHint().height()
+        w = m.sizeHint().width()
+        pos = b.mapToGlobal(QPoint(b.width() - w, b.height() + 2))
+        scr = self.screen() or QGuiApplication.primaryScreen()
+        if scr and pos.y() + h > scr.availableGeometry().bottom():
+            pos = b.mapToGlobal(QPoint(b.width() - w, -h - 2))
+        m.exec(pos)
+
     # ------------------------------------------------------------- history
     def history_menu(self):
         """The history button: what the account watched on YouTube (signed
@@ -5073,6 +5104,7 @@ class Player(QWidget):
         self._save_icon()
         self.btn_hist.setVisible(connected)
         self.btn_hist.setEnabled(connected)
+        self.btn_share.setVisible(has_video and bool(st.get("id")))
         rate = st.get("rate", 1) or 1
         self.btn_speed.setText(f"{rate:g}×")
         self.btn_speed.setChecked(abs(rate - 1) > 0.01)

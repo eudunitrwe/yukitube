@@ -72,6 +72,7 @@
     <string name="save_added">Сохранено в %1$s</string>
     <string name="save_removed">Удалено из %1$s</string>
     <string name="save_failed">Не удалось сохранить: %1$s</string>
+    <string name="share">Поделиться</string>
     <string name="history">История</string>
     <string name="history_signin">Войдите в Google (👤), чтобы увидеть историю.</string>
     <string name="history_none">Пока ничего не просмотрено</string>
