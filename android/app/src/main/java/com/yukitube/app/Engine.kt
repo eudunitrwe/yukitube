@@ -342,6 +342,19 @@ class Engine(private val app: Context) {
             time = 0.0, duration = 0.0, paused = false, at = System.currentTimeMillis())
     }
 
+    /** Plays a YouTube link pasted or shared to YukiTube. */
+    fun openLink(l: YtLink) {
+        if (l.list.isNotEmpty()) {
+            val v = JSONObject().put("list", l.list).put("index", l.index)
+            if (l.id.isNotEmpty()) v.put("id", l.id)
+            cmd("openList", v)
+        } else {
+            cmd("open", JSONObject().put("id", l.id).apply { if (l.t > 0) put("t", l.t) })
+        }
+        if (l.id.isNotEmpty()) _state.value = _state.value.copy(id = l.id, title = "", channel = "", time = l.t.toDouble(),
+            duration = 0.0, paused = false, at = System.currentTimeMillis())
+    }
+
     fun playInList(list: String, it: Item, index: Int) {
         cmd("openList", JSONObject().put("list", list).put("id", it.id).put("index", index))
         _state.value = _state.value.copy(id = it.id, title = it.title, channel = it.channel, time = 0.0, duration = 0.0,

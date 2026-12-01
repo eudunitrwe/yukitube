@@ -107,6 +107,46 @@ val QUALITIES = listOf(
     "hd720" to "720p", "large" to "480p", "medium" to "360p", "small" to "240p", "tiny" to "144p",
 )
 
+/** For "best": the best a screen [px] pixels wide can show (the page takes
+ *  the nearest lower quality a video has). */
+fun qualityBest(px: Int): String = when {
+    px <= 1920 -> "hd1080"
+    px <= 2560 -> "hd1440"
+    else -> "hd2160"
+}
+
+/** A YouTube link (video, Short, live, playlist) found in [text]. */
+data class YtLink(val id: String, val t: Int, val list: String, val index: Int)
+
+private val YT_URL = Regex("""(?:https?://)?(?:[\w-]+\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*""",
+    RegexOption.IGNORE_CASE)
+private val YT_ID = Regex("[A-Za-z0-9_-]{11}")
+
+fun ytLink(text: String?): YtLink? {
+    val m = YT_URL.find(text?.trim() ?: return null)?.value ?: return null
+    val u = android.net.Uri.parse(if ("://" in m) m else "https://$m")
+    val host = u.host?.lowercase() ?: return null
+    val seg = u.pathSegments ?: emptyList()
+    val q = { k: String -> try { u.getQueryParameter(k) } catch (e: Exception) { null } ?: "" }
+    var id = when {
+        host == "youtu.be" -> seg.firstOrNull() ?: ""
+        u.path == "/watch" -> q("v")
+        seg.size >= 2 && seg[0] in setOf("shorts", "live", "embed", "v", "e") -> seg[1]
+        else -> ""
+    }
+    if (!YT_ID.matches(id)) id = ""
+    val list = q("list").takeIf { Regex("[A-Za-z0-9_-]{2,64}").matches(it) } ?: ""
+    if (id.isEmpty() && list.isEmpty()) return null
+    // t=90, 90s, 1m30s, 1h2m3s; start=90 in embeds
+    val raw = q("t").ifEmpty { q("start") }
+    val tm = Regex("""(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?""").matchEntire(raw.trim())
+    val t = if (raw.isNotEmpty() && tm != null) tm.groupValues.let {
+        (it[1].toIntOrNull() ?: 0) * 3600 + (it[2].toIntOrNull() ?: 0) * 60 + (it[3].toIntOrNull() ?: 0)
+    } else 0
+    val index = ((q("index").toIntOrNull() ?: 0) - 1).coerceAtLeast(0)
+    return YtLink(id, t, list, index)
+}
+
 /** For "auto": the quality that fits a picture [px] pixels wide. */
 fun qualityFor(px: Int): String = when {
     px <= 256 -> "tiny"

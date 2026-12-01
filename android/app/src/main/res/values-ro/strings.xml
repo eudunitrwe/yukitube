@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="search">Caută</string>
-    <string name="search_hint">Caută pe YouTube…</string>
+    <string name="search_hint">Caută pe YouTube sau lipește un link…</string>
     <string name="playlists">Playlisturi</string>
     <string name="queue">Coadă</string>
     <string name="video_mode">Mod video</string>
@@ -80,4 +80,8 @@
     <string name="feed_all">TOATE</string>
     <string name="feed_shorts">SHORTS</string>
     <string name="feed_live">LIVE</string>
+    <string name="quality_best">Cea mai bună</string>
+    <string name="paste_link">Lipește un link YouTube</string>
+    <string name="paste_no_link">Nu e niciun link YouTube copiat</string>
+    <string name="link_playing">Pornesc link-ul</string>
 </resources>

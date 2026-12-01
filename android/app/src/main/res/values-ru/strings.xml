@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="search">Поиск</string>
-    <string name="search_hint">Поиск на YouTube…</string>
+    <string name="search_hint">Поиск на YouTube или вставьте ссылку…</string>
     <string name="playlists">Плейлисты</string>
     <string name="queue">Очередь</string>
     <string name="video_mode">Режим видео</string>
@@ -80,4 +80,8 @@
     <string name="feed_all">ВСЕ</string>
     <string name="feed_shorts">SHORTS</string>
     <string name="feed_live">ЭФИР</string>
+    <string name="quality_best">Наилучшее</string>
+    <string name="paste_link">Вставить ссылку YouTube</string>
+    <string name="paste_no_link">В буфере обмена нет ссылки YouTube</string>
+    <string name="link_playing">Включаю ссылку</string>
 </resources>

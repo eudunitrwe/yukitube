@@ -7,6 +7,7 @@ import com.yukitube.app.Engine
 import com.yukitube.app.Item
 import com.yukitube.app.Prefs
 import com.yukitube.app.Updater
+import com.yukitube.app.ytLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -218,9 +219,21 @@ class UiModel(private val engine: Engine) {
             .filter { it.isNotEmpty() }.distinct().take(6).forEach { put(it) }
     }
 
+    /** A YouTube link in [text] (typed, pasted or copied elsewhere) plays;
+     *  false when there is none. */
+    fun openLink(text: String?): Boolean {
+        val l = ytLink(text) ?: return false
+        feedVideo()
+        engine.openLink(l)
+        query = ""
+        note = Note(com.yukitube.app.R.string.link_playing)
+        return true
+    }
+
     fun search(q: String) {
         val text = q.trim()
         if (text.isEmpty()) return
+        if (openLink(text)) return
         searchJob?.cancel()
         results = Load.Loading
         searchJob = scope.launch {

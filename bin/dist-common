@@ -14,6 +14,13 @@ GO=go@1.27.4
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(sed -n 's/^pkgver=//p' "$root/pkgbuild/PKGBUILD")
+# The player compares its own VERSION with GitHub's latest release: one left
+# behind makes it offer the same update again and again (0.6.14).
+app_version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$root/remote/app/yukitube_remote.py")
+if [[ $app_version != "$version" ]]; then
+  echo "VERSION in remote/app/yukitube_remote.py ($app_version) is not pkgver ($version)" >&2
+  exit 1
+fi
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/yukitube
 mkdir -p "$cache"
 

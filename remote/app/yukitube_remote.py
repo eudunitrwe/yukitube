@@ -40,7 +40,7 @@ import hyprland
 from wsserver import HTTP_CID, WsServer
 
 APP_NAME = "YukiTube"
-VERSION = "0.6.13"
+VERSION = "0.6.15"
 PORT = int(os.environ.get("YUKITUBE_PORT") or "8975")
 # Wide enough for most titles to fit on two lines in the search results.
 WIDTH = 580
@@ -208,6 +208,51 @@ def userscript_bytes():
 def remote_settings():
     """~/.config/YukiTube/remote.conf (Windows: HKCU\\Software\\YukiTube\\remote)."""
     return QSettings("YukiTube", "remote")
+
+
+_YT_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def yt_link(text):
+    """A YouTube link (video, Short, live, playlist, with its start time) as
+    {"id", "t", "list", "index"}; None for anything else. Takes the link
+    with or without https://, also inside a bit of text around it."""
+    from PySide6.QtCore import QUrlQuery
+    m = re.search(r"(?:https?://)?(?:[\w-]+\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)/\S*",
+                  (text or "").strip(), re.I)
+    if not m:
+        return None
+    u = QUrl(m.group(0) if "://" in m.group(0) else "https://" + m.group(0))
+    host, path = u.host().lower(), u.path()
+    q = QUrlQuery(u)
+    parts = [x for x in path.split("/") if x]
+    vid = ""
+    if host == "youtu.be":
+        vid = parts[0] if parts else ""
+    elif path == "/watch":
+        vid = q.queryItemValue("v")
+    elif len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v", "e"):
+        vid = parts[1]
+    if not _YT_ID.fullmatch(vid or ""):
+        vid = ""
+    lst = q.queryItemValue("list")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,64}", lst or ""):
+        lst = ""
+    if not vid and not lst:
+        return None
+    # t=90, t=90s, t=1m30s, t=1h2m3s; start=90 in embeds
+    t = 0
+    raw = q.queryItemValue("t") or q.queryItemValue("start") or ""
+    if not raw and "t=" in u.fragment():
+        raw = u.fragment().split("t=", 1)[1]
+    tm = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?", raw.strip())
+    if raw and tm:
+        t = int(tm.group(1) or 0) * 3600 + int(tm.group(2) or 0) * 60 + int(tm.group(3) or 0)
+    try:
+        index = max(0, int(q.queryItemValue("index") or 0) - 1)
+    except ValueError:
+        index = 0
+    return {"id": vid, "t": t, "list": lst, "index": index}
 
 
 def fmt_time(t):
@@ -2350,7 +2395,12 @@ class Player(QWidget):
         self.q_list = ""
         self.q_index = -1
         self.tv_on = False
-        self.v_quality = str(self.settings.value("video_quality", "auto") or "auto")
+        # The best quality by default — once also for those who had Auto
+        # before 0.6.15 (it was the default then).
+        if not self.settings.value("video_quality_best"):
+            self.settings.setValue("video_quality_best", True)
+            self.settings.setValue("video_quality", "best")
+        self.v_quality = str(self.settings.value("video_quality", "best") or "best")
         self.ws = WsServer(self)
         self.frames = FrameDecoder(self)
         self.frames.decoded.connect(self._on_decoded, Qt.QueuedConnection)
@@ -2715,6 +2765,9 @@ class Player(QWidget):
         self.search_edit.setPlaceholderText(T("search_placeholder"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.returnPressed.connect(self.do_search)
+        # a YouTube link pasted into the box plays right away (one typed by
+        # hand waits for Enter: half of it may already look like a link)
+        self.search_edit.textEdited.connect(self._search_edited)
         sp.addWidget(self.search_edit)
         self._search_icon = QLabel(self.search_edit)
         self._search_icon.setPixmap(icons.pixmap("search", PINK, 16, self.devicePixelRatioF()))
@@ -3329,6 +3382,7 @@ class Player(QWidget):
             act.setChecked(abs(self.opacity - pct / 100) < 0.026)
             act.triggered.connect(lambda _=False, v=pct / 100: self.set_opacity(v))
         m.addSeparator()
+        m.addAction(T("paste_link"), self.paste_link).setShortcut(QKeySequence.Paste)
         if self.host:
             m.addAction(T("hide_youtube") if self.youtube_shown() else T("show_youtube"),
                         self.toggle_youtube)
@@ -3354,7 +3408,9 @@ class Player(QWidget):
     def keyPressEvent(self, e):
         k = e.key()
         ctrl = e.modifiers() & Qt.ControlModifier
-        if (ctrl and k == Qt.Key_F) or k == Qt.Key_Slash:
+        if ctrl and k == Qt.Key_V:
+            self.paste_link()
+        elif (ctrl and k == Qt.Key_F) or k == Qt.Key_Slash:
             self.btn_search.setChecked(True)
             self.search_edit.setFocus()
             self.search_edit.selectAll()
@@ -3634,15 +3690,45 @@ class Player(QWidget):
             self.search_edit.setText(q or arg)
             self.do_search()
             return
-        watch = self._watch_url(arg)
-        if watch:
-            vid = watch.rsplit("=", 1)[1]
-            if self.cur_key and self.cmd("open", {"id": vid}):
-                return
-            if self.host:
-                self.host.navigate_headless(watch)
-                return
+        if self.open_link(yt_link(arg)):
+            return
         self.open_url(arg)
+
+    def open_link(self, link):
+        """Plays a YouTube link (see yt_link) in the player. False when
+        there is no link or nothing to play it in."""
+        if not link:
+            return False
+        self._feed_video()
+        if link["list"]:
+            val = {"list": link["list"], "index": link["index"]}
+            if link["id"]:
+                val["id"] = link["id"]
+            if self.cur_key and self.cmd("openList", val):
+                return True
+        elif self.cur_key and self.cmd("open", {"id": link["id"], "t": link["t"]} if link["t"] else
+                                       {"id": link["id"]}):
+            return True
+        if self.host:
+            url = "https://www.youtube.com/"
+            if link["id"]:
+                url += f"watch?v={link['id']}" + (f"&list={link['list']}" if link["list"] else "") + \
+                    (f"&t={link['t']}s" if link["t"] else "")
+            else:
+                url += f"playlist?list={link['list']}"
+            self.host.navigate_headless(url)
+            return True
+        return False
+
+    def paste_link(self):
+        """Ctrl+V / the menu: plays the YouTube link copied elsewhere."""
+        text = QGuiApplication.clipboard().text()
+        if self.open_link(yt_link(text)):
+            self.search_status.setText("")
+            return
+        self.btn_search.setChecked(True)
+        self.search_edit.setFocus()
+        self.search_status.setText(T("paste_no_link"))
 
     def youtube_shown(self):
         return bool(self.host and self.host.visible and self.host.running())
@@ -3807,11 +3893,26 @@ class Player(QWidget):
         q = self.search_edit.text().strip()
         if not q:
             return
+        if self._search_link(q):
+            return
         self.search_req += 1
         req = self.search_req
         self._searching = True
         self.search_status.setText(T("searching", q=q))
         self._search_direct(q, req)
+
+    def _search_edited(self, text):
+        clip = QGuiApplication.clipboard().text().strip()
+        if clip and clip in text and yt_link(clip):
+            self._search_link(clip)
+
+    def _search_link(self, text):
+        link = yt_link(text)
+        if not link or not self.open_link(link):
+            return False
+        self.search_edit.clear()
+        self.search_status.setText(T("link_playing"))
+        return True
 
     def _search_direct(self, q, req):
         url = QUrl("https://www.youtube.com/results")
@@ -4565,6 +4666,11 @@ class Player(QWidget):
     def _want_quality(self, w):
         """The quality picked, or for Auto the one that fits a picture w
         pixels wide (the frames are never wider than that)."""
+        if self.v_quality == "best":
+            # The best the video has, up to 1080p: the picture is drawn at
+            # most 1920 px wide, a bigger stream would only cost CPU. The page
+            # takes the nearest lower quality a video has (and 60 fps with it).
+            return "hd1080"
         if self.v_quality != "auto":
             return self.v_quality
         # YouTube gives 60 fps only from 720p up: a video made at 60 fps
@@ -4577,6 +4683,8 @@ class Player(QWidget):
         return "hd1080"
 
     def quality_label(self):
+        if self.v_quality == "best":
+            return "MAX"
         if self.v_quality == "auto":
             return T("q_auto").upper()
         return dict(self.QUALITIES).get(self.v_quality, self.v_quality)
@@ -4591,6 +4699,11 @@ class Player(QWidget):
         have = [q for q in (self.cur_state.get("qualities") or []) if q in dict(self.QUALITIES)]
         levels = [(q, lbl) for q, lbl in self.QUALITIES if q in have] or self.QUALITIES[4:]
         now = self.cur_state.get("quality") or ""
+        a = m.addAction(T("q_best") + (f"  ({dict(self.QUALITIES)[now]})" if self.v_quality == "best" and
+                                       now in dict(self.QUALITIES) else ""), lambda: self.set_quality("best"))
+        a.setCheckable(True)
+        a.setChecked(self.v_quality == "best")
+        a.setToolTip(T("q_best_tip"))
         a = m.addAction(T("q_auto") + (f"  ({dict(self.QUALITIES)[now]})" if self.v_quality == "auto" and
                                        now in dict(self.QUALITIES) else ""), lambda: self.set_quality("auto"))
         a.setCheckable(True)

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Home
@@ -137,6 +138,7 @@ import com.yukitube.app.Item
 import com.yukitube.app.PlaybackService
 import com.yukitube.app.PlayerState
 import com.yukitube.app.QUALITIES
+import com.yukitube.app.qualityBest
 import com.yukitube.app.qualityFor
 import com.yukitube.app.R
 import com.yukitube.app.fmtTime
@@ -182,6 +184,7 @@ fun YukiScreen(ui: UiModel, engine: Engine, placeWeb: (WebPlace) -> Unit) {
         if (!ready) return@LaunchedEffect
         val q = when {
             !ui.videoMode -> "tiny"
+            ui.quality == "best" -> qualityBest(screenW)
             ui.quality != "auto" -> ui.quality
             else -> qualityFor(if (ui.fullScreen || holeW <= 0) screenW else holeW)
         }
@@ -795,7 +798,7 @@ private fun QualityButton(ui: UiModel, state: PlayerState, big: Boolean) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                if (ui.quality == "auto") auto.uppercase() else labels[ui.quality] ?: ui.quality,
+                when (ui.quality) { "best" -> "MAX"; "auto" -> auto.uppercase(); else -> labels[ui.quality] ?: ui.quality },
                 color = Color.White, fontSize = if (big) 15.sp else 12.sp, fontWeight = FontWeight.Bold,
             )
         }
@@ -811,6 +814,7 @@ private fun QualityButton(ui: UiModel, state: PlayerState, big: Boolean) {
                     onClick = { open = false; ui.chooseQuality(q) },
                 )
             }
+            item("best", stringResource(R.string.quality_best) + if (ui.quality == "best" && now != null) "  ($now)" else "")
             item("auto", auto + if (ui.quality == "auto" && now != null) "  ($now)" else "")
             levels.forEach { (q, label) -> item(q, label) }
         }
@@ -1040,17 +1044,29 @@ private fun SearchPanel(ui: UiModel, engine: Engine, current: String) {
     val skin = LocalSkin.current
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
+    @Suppress("DEPRECATION")
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     LaunchedEffect(Unit) { if (ui.results is Load.Idle) focus.requestFocus() }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = ui.query,
-            onValueChange = { ui.query = it },
+            onValueChange = {
+                // a YouTube link pasted into the box plays right away (one
+                // typed by hand waits for Search)
+                if (it.length - ui.query.length > 8 && ui.openLink(it)) kb?.hide() else ui.query = it
+            },
             placeholder = { Text(stringResource(R.string.search_hint)) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
             trailingIcon = {
                 if (ui.query.isNotEmpty()) {
                     Icon(Icons.Rounded.Close, stringResource(R.string.close), Modifier.clickable { ui.query = "" })
+                } else {
+                    // plays the YouTube link copied elsewhere
+                    Icon(Icons.Rounded.ContentPaste, stringResource(R.string.paste_link), Modifier.clickable {
+                        val clip = clipboard.getText()?.text
+                        if (ui.openLink(clip)) kb?.hide() else ui.note = Note(R.string.paste_no_link)
+                    }.padding(8.dp), tint = skin.accent)
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

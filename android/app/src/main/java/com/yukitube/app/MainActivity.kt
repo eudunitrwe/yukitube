@@ -143,20 +143,9 @@ class MainActivity : AppCompatActivity() {
     /** A YouTube link shared to YukiTube: play it. */
     private fun handleShare(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        val url = Regex("https?://\\S+").find(text)?.value ?: return
-        val u = android.net.Uri.parse(url)
-        val host = u.host ?: return
-        val id = when {
-            host.endsWith("youtu.be") -> u.pathSegments.firstOrNull()
-            u.getQueryParameter("v") != null -> u.getQueryParameter("v")
-            u.pathSegments.size >= 2 && u.pathSegments[0] in setOf("shorts", "live", "embed") -> u.pathSegments[1]
-            else -> null
-        } ?: ""
-        val list = u.getQueryParameter("list") ?: ""
-        if (id.isEmpty() && list.isEmpty()) return
-        if (list.isNotEmpty()) engine.cmd("openList", JSONObject().put("list", list).put("id", id))
-        else engine.play(Item(id, ""))
+        val link = ytLink(intent.getStringExtra(Intent.EXTRA_TEXT)) ?: return
+        ui.feedVideo()
+        engine.openLink(link)
         intent.action = null
     }
 

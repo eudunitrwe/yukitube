@@ -28,9 +28,16 @@ object Prefs {
         get() = sp.getString("feed_kind", "") ?: ""
         set(v) = sp.edit().putString("feed_kind", v).apply()
 
-    /** The video quality picked in video mode ("auto", "hd720"…). */
+    /** The video quality picked in video mode ("best", "auto", "hd720"…).
+     *  The best by default — once also for those who had Auto before 0.6.15
+     *  (it was the default then). */
     var quality: String
-        get() = sp.getString("quality", "auto") ?: "auto"
+        get() {
+            if (!sp.getBoolean("quality_best", false)) {
+                sp.edit().putBoolean("quality_best", true).putString("quality", "best").apply()
+            }
+            return sp.getString("quality", "best") ?: "best"
+        }
         set(v) = sp.edit().putString("quality", v).apply()
 
     var lastUpdateCheck: Long

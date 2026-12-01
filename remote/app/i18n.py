@@ -137,7 +137,12 @@ STRINGS = {
     "stop_tip": {"en": "Stop  (S)", "ro": "Stop  (S)", "ru": "Стоп  (S)"},
     "mute_tip": {"en": "Mute  (M)", "ro": "Mut  (M)", "ru": "Без звука  (M)"},
     "volume_tip": {"en": "Volume {v}%", "ro": "Volum {v}%", "ru": "Громкость {v}%"},
-    "search_placeholder": {"en": "Search YouTube…", "ro": "Caută pe YouTube…", "ru": "Поиск на YouTube…"},
+    "search_placeholder": {"en": "Search YouTube or paste a link…", "ro": "Caută pe YouTube sau lipește un link…",
+                           "ru": "Поиск на YouTube или вставьте ссылку…"},
+    "paste_link": {"en": "Paste a YouTube link", "ro": "Lipește un link YouTube", "ru": "Вставить ссылку YouTube"},
+    "paste_no_link": {"en": "No YouTube link in the clipboard", "ro": "Nu e niciun link YouTube copiat",
+                      "ru": "В буфере обмена нет ссылки YouTube"},
+    "link_playing": {"en": "Playing the pasted link", "ro": "Pornesc link-ul lipit", "ru": "Включаю вставленную ссылку"},
 
     # tray
     "play_pause": {"en": "Play / Pause", "ro": "Play / Pauză", "ru": "Воспроизведение / пауза"},
@@ -367,6 +372,9 @@ STRINGS = {
 
     # video quality
     "q_tip": {"en": "Video quality", "ro": "Calitatea video", "ru": "Качество видео"},
+    "q_best": {"en": "Best", "ro": "Cea mai bună", "ru": "Наилучшее"},
+    "q_best_tip": {"en": "The best quality the video has", "ro": "Cea mai bună calitate pe care o are videoclipul",
+                   "ru": "Наилучшее качество, какое есть у видео"},
     "q_auto": {"en": "Auto", "ro": "Auto", "ru": "Авто"},
     "q_auto_tip": {"en": "Auto — matches the size of the picture", "ro": "Auto — după mărimea imaginii",
                    "ru": "Авто — по размеру картинки"},
